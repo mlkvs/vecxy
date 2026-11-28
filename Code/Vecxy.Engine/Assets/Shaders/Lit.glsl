@@ -358,7 +358,7 @@ void main()
         float spotCos = dot(-lightDirection, normalize(uSpotLights[i].direction));
         float cone = smoothstep(
             uSpotLights[i].outerConeCos,
-            uSpotLights[i].innerConeCos,
+            max(uSpotLights[i].innerConeCos, uSpotLights[i].outerConeCos + 0.00001),
             spotCos);
 
         if (cone <= 0.0)
@@ -439,7 +439,7 @@ void main()
                 float spotCos = dot(-lightDirection, normalize(uSpotLights[i].direction));
                 float cone = smoothstep(
                     uSpotLights[i].outerConeCos,
-                    uSpotLights[i].innerConeCos,
+                    max(uSpotLights[i].innerConeCos, uSpotLights[i].outerConeCos + 0.00001),
                     spotCos);
 
                 if (cone <= 0.0)

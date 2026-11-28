@@ -97,6 +97,11 @@ public sealed class UsdModule(IAssetsManager assets, ISceneInstantiator instanti
                     light.Color = new Vector3(record.Color[0], record.Color[1], record.Color[2]);
                     light.Intensity = record.Intensity;
                     light.Range = record.Range;
+                    if (light is SpotLight spot)
+                    {
+                        spot.OuterConeAngle = record.OuterConeAngle;
+                        spot.InnerConeAngle = record.InnerConeAngle;
+                    }
                 }
             }
             return root.AddComponent(new UsdSceneInstance(source, model, prims, roles));

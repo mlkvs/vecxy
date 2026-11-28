@@ -366,7 +366,19 @@ class Cooker:
                 record['light'] = 'directional' if prim.IsA(self.Lux.DistantLight) else 'point'
                 record['color'] = list(light.GetColorAttr().Get())
                 record['intensity'] = float(light.GetIntensityAttr().Get()) * 2 ** float(light.GetExposureAttr().Get())
-                record['range'] = float(prim.GetAttribute('vecxy:range').Get() or 0)
+                light_range = prim.GetAttribute('vecxy:range').Get()
+                if light_range is None:
+                    light_range = prim.GetParent().GetAttribute('vecxy:range').Get()
+                record['range'] = float(light_range or 0)
+                if prim.HasAPI(self.Lux.ShapingAPI):
+                    shaping = self.Lux.ShapingAPI(prim)
+                    cone_angle = shaping.GetShapingConeAngleAttr()
+                    angle = float(cone_angle.Get()) if cone_angle.HasAuthoredValueOpinion() else 0.0
+                    if 0 < angle <= 90:
+                        softness = max(0.0, min(1.0, float(shaping.GetShapingConeSoftnessAttr().Get())))
+                        record['light'] = 'spot'
+                        record['outerConeAngle'] = math.radians(angle)
+                        record['innerConeAngle'] = record['outerConeAngle'] * (1.0 - softness)
             self.records.append(record)
         stem = self.source.stem
         model_path = self.source.parent / 'Compiled' / (stem + '.glb')

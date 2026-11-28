@@ -86,6 +86,8 @@ public sealed class UsdPrimRecord
     public float[] Color { get; set; } = [1, 1, 1];
     public float Intensity { get; set; }
     public float Range { get; set; }
+    public float InnerConeAngle { get; set; }
+    public float OuterConeAngle { get; set; } = MathF.PI / 4;
 }
 
 public sealed class UsdComponentRecord
