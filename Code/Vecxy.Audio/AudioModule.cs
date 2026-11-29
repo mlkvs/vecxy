@@ -7,7 +7,15 @@ namespace Vecxy.Audio;
 
 public readonly record struct SpatialSound(
     Vector3 Position, float MinDistance = 1f, float MaxDistance = 100f,
-    float Volume = 1f, float Occlusion = 0f);
+    float Volume = 1f, float Occlusion = 0f, float LowPassHz = 0f);
+
+public readonly record struct AudioRange(uint StartMilliseconds, uint EndMilliseconds);
+
+public interface IAudioPlayback : IDisposable
+{
+    bool IsPlaying { get; }
+    void SetMix(float volume, float lowPassHz);
+}
 
 public interface IAudioManager
 {
@@ -16,6 +24,9 @@ public interface IAudioManager
     void Play(string assetPath, bool loop = false, float volume = 1.0f);
     void Play(SoundHandle asset, bool loop = false, float volume = 1.0f);
     void PlayAt(SoundHandle asset, SpatialSound source, bool loop = false);
+    void PrepareStream(SoundHandle asset);
+    /// <summary>Starts an independent spatial stream. Dispose its handle to stop it early.</summary>
+    IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null);
     void SetListener(Vector3 position, Vector3 forward, Vector3 up);
     void Stop(string assetPath, bool loop = false);
     void Stop(SoundHandle asset, bool loop = false);
@@ -38,12 +49,150 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
     }
 
 #if ANDROID
+    private sealed class AndroidPlayback(global::Android.Media.MediaPlayer player, SpatialSound source, AudioRange? range)
+        : IAudioPlayback
+    {
+        private global::Android.Media.Audiofx.Equalizer? _equalizer;
+        private float _volume = source.Volume;
+        private float _filterHz = source.LowPassHz;
+        private float _appliedFilterHz;
+        private volatile bool _seeking;
+        private volatile bool _finished;
+        private bool _disposed;
+
+        public bool IsPlaying => !_finished && !_disposed &&
+            (_seeking || range is not { } segment || (uint)player.CurrentPosition < segment.EndMilliseconds);
+
+        public void Start(Vector3 listenerPosition, Vector3 listenerRight)
+        {
+            if (_filterHz > 0)
+                EnableFilter();
+            ApplyMix(listenerPosition, listenerRight);
+
+            player.Completion += OnCompletion;
+            if (range is { StartMilliseconds: > 0 } segment)
+            {
+                _seeking = true;
+                player.SeekComplete += OnSeekComplete;
+                if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                    player.SeekTo(segment.StartMilliseconds, global::Android.Media.MediaPlayerSeekMode.Closest);
+                else
+                    player.SeekTo((int)segment.StartMilliseconds);
+            }
+            else
+                player.Start();
+        }
+
+        public void SetMix(float volume, float lowPassHz)
+        {
+            _volume = Math.Clamp(volume, 0f, 1f);
+            _filterHz = Math.Clamp(lowPassHz, 20f, 22000f);
+        }
+
+        public void ApplyMix(Vector3 listenerPosition, Vector3 listenerRight)
+        {
+            ApplyAndroidSpatialMix(player, source with { Volume = _volume }, listenerPosition, listenerRight);
+            if (_equalizer is not { } eq || MathF.Abs(_filterHz - _appliedFilterHz) < 20f)
+                return;
+
+            try
+            {
+                if (eq.GetBandLevelRange() is not [var minimum, _])
+                    return;
+                for (short band = 0; band < eq.NumberOfBands; band++)
+                {
+                    var octaves = MathF.Log2(eq.GetCenterFreq(band) / (1000f * _filterHz));
+                    var gain = (short)Math.Clamp(-1200f * octaves, minimum, 0f);
+                    if (eq.GetBandLevel(band) != gain)
+                        eq.SetBandLevel(band, gain);
+                }
+                _appliedFilterHz = _filterHz;
+            }
+            catch (Java.Lang.RuntimeException)
+            {
+                ReleaseFilter();
+            }
+        }
+
+        private void EnableFilter()
+        {
+            try
+            {
+                _equalizer = new global::Android.Media.Audiofx.Equalizer(0, player.AudioSessionId);
+                _equalizer.SetEnabled(true);
+            }
+            catch (Java.Lang.RuntimeException)
+            {
+                ReleaseFilter();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            player.Completion -= OnCompletion;
+            player.SeekComplete -= OnSeekComplete;
+            ReleaseFilter();
+            player.Release();
+            player.Dispose();
+        }
+
+        private void ReleaseFilter()
+        {
+            _equalizer?.Release();
+            _equalizer?.Dispose();
+            _equalizer = null;
+        }
+
+        private void OnSeekComplete(object? sender, EventArgs args)
+        {
+            player.SeekComplete -= OnSeekComplete;
+            if (!_disposed)
+                player.Start();
+            _seeking = false;
+        }
+
+        private void OnCompletion(object? sender, EventArgs args) => _finished = true;
+    }
+
     private readonly Dictionary<(string Path, bool Loop), global::Android.Media.MediaPlayer> _androidPlayers = [];
     private readonly Dictionary<(string Path, bool Loop), SpatialSound> _androidSources = [];
+    private readonly List<AndroidPlayback> _androidPlaybacks = [];
     private Vector3 _listenerPosition;
     private Vector3 _listenerRight = Vector3.UnitX;
 #else
-    private sealed record Playback(string Path, bool Loop, FMOD.Channel Channel);
+    private const FMOD.MODE SpatialMode = FMOD.MODE._3D | FMOD.MODE._3D_WORLDRELATIVE;
+
+    private sealed record Playback(string Path, bool Loop, FMOD.Channel Channel, FMOD.Sound? Stream = null,
+        FMOD.DSP? LowPass = null, AudioRange? Range = null)
+        : IAudioPlayback
+    {
+        private bool _stopped;
+
+        public bool IsPlaying => !_stopped && Channel.isPlaying(out var playing) == FMOD.RESULT.OK && playing &&
+            (Range is not { } range || Channel.getPosition(out var position, FMOD.TIMEUNIT.MS) != FMOD.RESULT.OK ||
+             position < range.EndMilliseconds);
+
+        public void SetMix(float volume, float lowPassHz)
+        {
+            if (_stopped)
+                return;
+            Channel.setVolume(Math.Clamp(volume, 0f, 1f));
+            LowPass?.setParameterFloat((int)FMOD.DSP_LOWPASS_SIMPLE.CUTOFF, lowPassHz);
+        }
+
+        public void Dispose()
+        {
+            if (_stopped)
+                return;
+            _stopped = true;
+            Channel.stop();
+            LowPass?.release();
+            Stream?.release();
+        }
+    }
     private FMOD.System? _system;
     private readonly List<Playback> _playbacks = [];
     private readonly Dictionary<(string Path, bool Loop, bool Spatial), FMOD.Sound> _sounds = [];
@@ -78,7 +227,16 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
 
     public void OnUpdate(float deltaTime)
     {
-#if !ANDROID
+#if ANDROID
+        for (var index = _androidPlaybacks.Count - 1; index >= 0; index--)
+        {
+            var playback = _androidPlaybacks[index];
+            if (playback.IsPlaying)
+                continue;
+            playback.Dispose();
+            _androidPlaybacks.RemoveAt(index);
+        }
+#else
         if (!_initialized || _system is null)
             return;
 
@@ -86,9 +244,9 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         for (var index = _playbacks.Count - 1; index >= 0; index--)
         {
             var playback = _playbacks[index];
-            var result = playback.Channel.isPlaying(out var isPlaying);
-            if (result == FMOD.RESULT.OK && isPlaying)
+            if (playback.IsPlaying)
                 continue;
+            playback.Dispose();
             _playbacks.RemoveAt(index);
         }
 #endif
@@ -136,46 +294,95 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
     public void Play(SoundHandle asset, bool loop = false, float volume = 1.0f) => Play(ResolveAssetPath(asset), loop, volume);
 
     public void PlayAt(SoundHandle asset, SpatialSound source, bool loop = false)
+        => PlaySpatial(asset, source, loop, tracked: false, range: null);
+
+    public void PrepareStream(SoundHandle asset) => ResolveAssetPath(asset);
+
+    public IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null)
+        => PlaySpatial(asset, source, loop, tracked: true, range);
+
+    private IAudioPlayback? PlaySpatial(SoundHandle asset, SpatialSound source, bool loop, bool tracked, AudioRange? range)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_initialized)
             throw new InvalidOperationException("AudioModule is not initialized.");
         if (!(source.MinDistance > 0 && source.MaxDistance >= source.MinDistance))
             throw new ArgumentOutOfRangeException(nameof(source), "Expected positive, ordered distance limits.");
+        if (range is { } segment && (loop || segment.StartMilliseconds >= segment.EndMilliseconds))
+            throw new ArgumentOutOfRangeException(nameof(range), "Expected a non-empty range for a one-shot stream.");
 
         var path = ResolveAssetPath(asset);
-        var volume = Math.Clamp(source.Volume, 0f, 1f);
-        var occlusion = Math.Clamp(source.Occlusion, 0f, 1f);
+        source = source with { Volume = Math.Clamp(source.Volume, 0f, 1f), Occlusion = Math.Clamp(source.Occlusion, 0f, 1f) };
 #if ANDROID
+        if (tracked)
+        {
+            var playback = new AndroidPlayback(CreateAndroidPlayer(path, loop), source, range);
+            try
+            {
+                playback.Start(_listenerPosition, _listenerRight);
+                _androidPlaybacks.Add(playback);
+                return playback;
+            }
+            catch
+            {
+                playback.Dispose();
+                throw;
+            }
+        }
+
         var player = GetOrCreateAndroidPlayer(path, loop);
-        var settings = source with { Volume = volume, Occlusion = occlusion };
-        _androidSources[(path, loop)] = settings;
-        ApplyAndroidSpatialMix(player, settings);
+        _androidSources[(path, loop)] = source;
+        ApplyAndroidSpatialMix(player, source, _listenerPosition, _listenerRight);
         if (player.IsPlaying)
             player.SeekTo(0);
         player.Start();
+        return null;
 #else
         if (_system is null)
-            return;
-        var sound = GetOrCreateSound(path, loop, spatial: true);
-        Check(_system.Value.playSound(sound, new FMOD.ChannelGroup(), true, out var channel));
+            return null;
+        FMOD.Sound sound;
+        if (tracked)
+            Check(_system.Value.createStream(path,
+                SpatialMode | (loop ? FMOD.MODE.LOOP_NORMAL : FMOD.MODE.LOOP_OFF), out sound));
+        else
+            sound = GetOrCreateSound(path, loop, spatial: true);
+
+        var channel = default(FMOD.Channel);
+        var lowPass = default(FMOD.DSP);
         try
         {
+            Check(_system.Value.playSound(sound, new FMOD.ChannelGroup(), true, out channel));
             var position = ToFmodVector(source.Position);
             var velocity = default(FMOD.VECTOR);
             Check(channel.set3DAttributes(ref position, ref velocity));
             Check(channel.set3DMinMaxDistance(source.MinDistance, source.MaxDistance));
             Check(channel.set3DSpread(0));
-            Check(channel.set3DOcclusion(occlusion, 0f));
-            Check(channel.setVolume(volume));
+            Check(channel.set3DOcclusion(source.Occlusion, 0f));
+            Check(channel.setVolume(source.Volume));
+            if (tracked && source.LowPassHz > 0)
+            {
+                Check(_system.Value.createDSPByType(FMOD.DSP_TYPE.LOWPASS_SIMPLE, out lowPass));
+                Check(lowPass.setParameterFloat((int)FMOD.DSP_LOWPASS_SIMPLE.CUTOFF, source.LowPassHz));
+                Check(channel.addDSP(FMOD.CHANNELCONTROL_DSP_INDEX.HEAD, lowPass));
+            }
+            if (range is { StartMilliseconds: > 0 } clip)
+                Check(channel.setPosition(clip.StartMilliseconds, FMOD.TIMEUNIT.MS));
             Check(channel.setPaused(false));
         }
         catch
         {
-            channel.stop();
+            if (channel.hasHandle())
+                channel.stop();
+            if (lowPass.hasHandle())
+                lowPass.release();
+            if (tracked)
+                sound.release();
             throw;
         }
-        _playbacks.Add(new Playback(path, loop, channel));
+        var playback = new Playback(path, loop, channel, tracked ? sound : null,
+            lowPass.hasHandle() ? lowPass : null, range);
+        _playbacks.Add(playback);
+        return playback;
 #endif
     }
 
@@ -185,7 +392,10 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         _listenerPosition = position;
         _listenerRight = Vector3.Normalize(Vector3.Cross(forward, up));
         foreach (var (key, source) in _androidSources)
-            ApplyAndroidSpatialMix(_androidPlayers[key], source);
+            ApplyAndroidSpatialMix(_androidPlayers[key], source, _listenerPosition, _listenerRight);
+        foreach (var playback in _androidPlaybacks)
+            if (playback.IsPlaying)
+                playback.ApplyMix(_listenerPosition, _listenerRight);
 #else
         if (_system is not { } system)
             return;
@@ -217,7 +427,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
             var playback = _playbacks[index];
             if (!playback.Path.Equals(fullPath, StringComparison.Ordinal) || playback.Loop != loop)
                 continue;
-            playback.Channel.stop();
+            playback.Dispose();
             _playbacks.RemoveAt(index);
         }
 #endif
@@ -259,6 +469,9 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
             return;
 
 #if ANDROID
+        foreach (var playback in _androidPlaybacks)
+            playback.Dispose();
+        _androidPlaybacks.Clear();
         foreach (var player in _androidPlayers.Values)
         {
             try
@@ -276,7 +489,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         _androidSources.Clear();
 #else
         for (var index = _playbacks.Count - 1; index >= 0; index--)
-            _playbacks[index].Channel.stop();
+            _playbacks[index].Dispose();
         _playbacks.Clear();
         foreach (var sound in _sounds.Values)
             sound.release();
@@ -335,11 +548,12 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
     }
 
 #if ANDROID
-    private void ApplyAndroidSpatialMix(global::Android.Media.MediaPlayer player, SpatialSound source)
+    private static void ApplyAndroidSpatialMix(global::Android.Media.MediaPlayer player, SpatialSound source,
+        Vector3 listenerPosition, Vector3 listenerRight)
     {
-        var offset = source.Position - _listenerPosition;
+        var offset = source.Position - listenerPosition;
         var distance = offset.Length();
-        var pan = distance > .001f ? Vector3.Dot(offset / distance, _listenerRight) : 0f;
+        var pan = distance > .001f ? Vector3.Dot(offset / distance, listenerRight) : 0f;
         var gain = source.Volume * (1f - source.Occlusion) *
                    (source.MinDistance / Math.Clamp(distance, source.MinDistance, source.MaxDistance));
         player.SetVolume(gain * MathF.Sqrt(Math.Clamp(1f - pan, 0f, 1f)),
@@ -353,13 +567,19 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         if (_androidPlayers.TryGetValue(key, out var cached))
             return cached;
 
+        var player = CreateAndroidPlayer(fullPath, loop);
+        _androidPlayers.Add(key, player);
+        return player;
+    }
+
+    private static global::Android.Media.MediaPlayer CreateAndroidPlayer(string fullPath, bool loop)
+    {
         var player = new global::Android.Media.MediaPlayer();
         try
         {
             player.SetDataSource(fullPath);
             player.Looping = loop;
             player.Prepare();
-            _androidPlayers.Add(key, player);
             return player;
         }
         catch
@@ -379,7 +599,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         if (_sounds.TryGetValue(key, out var cached))
             return cached;
 
-        var mode = (spatial ? FMOD.MODE._3D | FMOD.MODE._3D_WORLDRELATIVE : FMOD.MODE._2D) |
+        var mode = (spatial ? SpatialMode : FMOD.MODE._2D) |
                    (loop ? FMOD.MODE.LOOP_NORMAL | FMOD.MODE.CREATESTREAM : FMOD.MODE.LOOP_OFF);
         Check(_system!.Value.createSound(fullPath, mode, out var sound));
         _sounds.Add(key, sound);
