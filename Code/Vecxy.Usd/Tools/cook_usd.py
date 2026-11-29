@@ -76,6 +76,7 @@ class Cooker:
         conversion = Gf.Matrix4d().SetScale(units) * conversion
         self.gltf['nodes'].append({'name': 'USD coordinate conversion', 'matrix': flatten(conversion)})
         self.records, self.nodes, self.mesh_cache, self.material_cache, self.texture_cache = [], {}, {}, {}, {}
+        self.binary_alpha_textures = set()
         self.dependencies = {source, Path(__file__).resolve()}
         for asset_path in asset_paths:
             dependency = Path(str(asset_path).split('[', 1)[0]).resolve()
@@ -126,10 +127,13 @@ class Cooker:
             raise ValueError(f'Cannot read texture {resolved}')
         raw = bytes(resource.GetBuffer())
         stream = io.BytesIO()
-        Image.open(io.BytesIO(raw)).convert('RGBA').save(stream, format='PNG')
+        pixels = Image.open(io.BytesIO(raw)).convert('RGBA')
+        pixels.save(stream, format='PNG')
         image = len(self.gltf['images'])
         self.gltf['images'].append({'bufferView': self.view(stream.getvalue()), 'mimeType': 'image/png'})
         index = len(self.gltf['textures'])
+        if not any(pixels.getchannel('A').histogram()[1:255]):
+            self.binary_alpha_textures.add(index)
         sampler = {'magFilter': 9728, 'minFilter': 9728, 'wrapS': 10497, 'wrapT': 10497} if closest else self.gltf['samplers'][0]
         if sampler not in self.gltf['samplers']:self.gltf['samplers'].append(sampler)
         self.gltf['textures'].append({'source': image, 'sampler': self.gltf['samplers'].index(sampler)})
@@ -165,18 +169,30 @@ class Cooker:
             if strength > 1:
                 descriptor['extensions'] = {'KHR_materials_emissive_strength': {'emissiveStrength': strength}}
             diffuse = shader.GetInput('diffuseColor')
+            opacity_input = shader.GetInput('opacity')
+            alpha_source = opacity_input.GetConnectedSource() if opacity_input and opacity_input.HasConnectedSource() else None
             if diffuse and diffuse.HasConnectedSource():
-                connected, _, _ = diffuse.GetConnectedSource()
+                connected, channel, _ = diffuse.GetConnectedSource()
                 texture_shader = self.Shade.Shader(connected.GetPrim())
                 if texture_shader.GetIdAttr().Get() != 'UsdUVTexture':
                     raise ValueError(f'{shader.GetPath()}: only UsdUVTexture color connections are supported')
                 # USD connections replace an input's fallback value. glTF multiplies
                 # texture samples by baseColorFactor, so retaining the fallback
                 # (or our .5 default) would incorrectly tint every textured surface.
+                texture = self.texture(texture_shader)
+                if (alpha_source and alpha_source[0].GetPrim() == connected.GetPrim()
+                        and alpha_source[1] == 'a' and channel == 'rgb'
+                        and texture in self.binary_alpha_textures):
+                    descriptor['alphaMode'] = 'MASK'
+                    descriptor['alphaCutoff'] = 0.5
+                    opacity = 1.0
+                    alpha_source = None
                 descriptor['pbrMetallicRoughness']['baseColorFactor'] = [1, 1, 1, opacity]
-                descriptor['pbrMetallicRoughness']['baseColorTexture'] = {'index': self.texture(texture_shader)}
+                descriptor['pbrMetallicRoughness']['baseColorTexture'] = {'index': texture}
+            if alpha_source:
+                raise ValueError(f'{shader.GetPath()}: connected opacity requires a binary alpha channel in the base-color texture')
             # Scalar texture networks cannot be represented faithfully yet; never silently drop them.
-            for name in ('metallic', 'roughness', 'normal', 'opacity', 'emissiveColor'):
+            for name in ('metallic', 'roughness', 'normal', 'emissiveColor'):
                 item = shader.GetInput(name)
                 if item and item.HasConnectedSource():
                     raise ValueError(f'{shader.GetPath()}: connected {name} is unsupported; bake this input or use a constant')
