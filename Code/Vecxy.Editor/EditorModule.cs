@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Autofac;
 using ImGuiNET;
+using ImGuiRenderer = Vecxy.ImGui.ImGuiRenderer;
 using Vecxy.Assets;
 using Vecxy.Diagnostics;
 using Vecxy.Diagnostics.Console;
@@ -15,6 +16,8 @@ using Vecxy.Scene;
 using Vecxy.UI;
 
 namespace Vecxy.Editor;
+
+using ImGui = global::ImGuiNET.ImGui;
 
 public sealed class EditorModule(
     IWindow window,

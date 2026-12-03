@@ -7,6 +7,8 @@ using Vecxy.Diagnostics.Console;
 
 namespace Vecxy.Editor;
 
+using ImGui = global::ImGuiNET.ImGui;
+
 public sealed class DebugConsolePanel
 {
     private const string DockedWindowTitle = "Debug Console";

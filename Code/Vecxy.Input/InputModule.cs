@@ -20,6 +20,7 @@ public sealed class InputModule :
             builder
                 .RegisterType<InputCaptureState>()
                 .As<IInputCaptureState>()
+                .As<IInputCaptureService>()
                 .SingleInstance();
         }
 

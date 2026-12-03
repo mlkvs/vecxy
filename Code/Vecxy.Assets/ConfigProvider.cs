@@ -19,6 +19,20 @@ public interface IConfigProvider
     void SaveConfig(IConfigRef config, object value);
 }
 
+/// <summary>Editing operations shared by debug tools. SaveConfig remains the only persistence entry point.</summary>
+public interface IConfigEditor
+{
+    object CreateSnapshot(IConfigRef config);
+    string GetSavePath(IConfigRef config);
+    void PreviewConfig(IConfigRef config, object value);
+    void RevertConfig(IConfigRef config);
+}
+
+internal interface IEditableConfigRef
+{
+    void SetPreview(object? value);
+}
+
 public interface IObservableConfig<T> where T : class, IYamlConfig
 {
     event Action<T>? Changed;
@@ -39,12 +53,13 @@ public interface IConfigRef
     void NotifySourceChanged();
 }
 
-public sealed class ConfigRef<T> : IDisposable,  IConfigRef, IObservableConfig<T> where T : class, IYamlConfig
+public sealed class ConfigRef<T> : IDisposable, IConfigRef, IEditableConfigRef, IObservableConfig<T> where T : class, IYamlConfig
 {
     private readonly AssetRef<TextAsset> _source;
     private readonly Func<IReadOnlyList<string>> _readSourceLayers;
     private readonly Action<IConfigRef> _onDisposed;
     private T? _cachedValue;
+    private T? _preview;
     private int _observedVersion;
     private Exception? _lastError;
     private bool _disposed;
@@ -75,7 +90,7 @@ public sealed class ConfigRef<T> : IDisposable,  IConfigRef, IObservableConfig<T
             ThrowIfDisposed();
             Refresh();
 
-            return _cachedValue
+            return _preview ?? _cachedValue
                    ?? throw new InvalidOperationException(
                        $"Config '{Path}' has no valid value.",
                        _lastError);
@@ -86,7 +101,7 @@ public sealed class ConfigRef<T> : IDisposable,  IConfigRef, IObservableConfig<T
     {
         ThrowIfDisposed();
         Refresh();
-        value = _cachedValue;
+        value = _preview ?? _cachedValue;
         return value is not null;
     }
 
@@ -115,6 +130,14 @@ public sealed class ConfigRef<T> : IDisposable,  IConfigRef, IObservableConfig<T
         return ok;
     }
 
+    void IEditableConfigRef.SetPreview(object? value)
+    {
+        ThrowIfDisposed();
+        Refresh();
+        _preview = (T?)value;
+        Changed?.Invoke(_preview ?? _cachedValue!);
+    }
+
     private void Refresh()
     {
         Refresh(notify: false);
@@ -131,6 +154,7 @@ public sealed class ConfigRef<T> : IDisposable,  IConfigRef, IObservableConfig<T
                 _readSourceLayers(),
                 Path);
             _cachedValue = value;
+            _preview = null;
             _lastError = null;
 
             if (notify)
@@ -166,6 +190,10 @@ internal static class YamlConfigSerializer
             .WithNamingConvention(CamelCaseNamingConvention.Instance)
             .IgnoreUnmatchedProperties()
             .Build();
+
+    public static object Clone(object value, ISerializer serializer) =>
+        Deserializer.Deserialize(serializer.Serialize(value), value.GetType())
+        ?? throw new InvalidDataException("Cannot clone an empty config.");
 
     public static T Deserialize<T>(
         string source,

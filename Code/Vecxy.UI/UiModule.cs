@@ -272,148 +272,157 @@ public sealed class UiModule :
         }
 
         var inputStarted = Stopwatch.GetTimestamp();
-        UpdateScrollInertia(deltaTime);
-
-        var pointer = _renderer.ScreenToGameOutput(_input.PointerPosition);
-        var hitTestStarted = Stopwatch.GetTimestamp();
-        var hit = HitTest(pointer, out var hitDocument);
-        DispatchTouchEvents();
-        var hitTestMilliseconds = Stopwatch.GetElapsedTime(hitTestStarted).TotalMilliseconds;
-
-        _nextHoveredElements.Clear();
-        // Touch has no persistent hover state. Applying both :hover and :active
-        // doubles style work on every mobile press.
-        if (_input.PointerKind == EPointerKind.Mouse)
-            for (var hovered = hit; hovered is not null; hovered = hovered.Parent)
-                _nextHoveredElements.Add(hovered);
-        foreach (var hovered in _hoveredElements)
-            if (!_nextHoveredElements.Contains(hovered))
-                hovered.IsHovered = false;
-        foreach (var hovered in _nextHoveredElements)
-            if (!_hoveredElements.Contains(hovered))
-                hovered.IsHovered = true;
-        _hoveredElements.Clear();
-        _hoveredElements.AddRange(_nextHoveredElements);
-
-        HandleKeyboardFocus();
-        DispatchTextEditingInput();
-        HandleScrolling(hit);
-
-        var activationCanvas = (hitDocument ?? _pressedDocument)?.Canvas ?? _documents.Select(d => d.Canvas).FirstOrDefault(c => c?.CapturesMouseLook == true);
-        var activationKey = activationCanvas is { Interactive: true, RenderMode: EUiRenderMode.WorldSpace } ? activationCanvas.ActivationKey : EKeyboardKey.Undefined;
-        var keyPressed = _focusedElement is not UiInputField && activationKey != EKeyboardKey.Undefined && _input.IsKeyPressed(activationKey);
-        var anyWorldKeyPressed = _focusedElement is not UiInputField && _documents.Any(d => d.CanRender && d.Canvas is
-            { Interactive: true, RenderMode: EUiRenderMode.WorldSpace } c && c.ActivationKey != EKeyboardKey.Undefined && _input.IsKeyPressed(c.ActivationKey));
-        var pointerPressed = _input.IsPrimaryPointerPressed || keyPressed;
-        var pointerCancelled = _input.Touches.Any(touch =>
-            touch.IsPrimary && touch.Phase == ETouchPhase.Cancelled);
-        if (pointerPressed && !_wasPointerPressed)
+        double hitTestMilliseconds = 0;
+        if (_inputCapture is IInputCaptureService { IsCaptured: true })
         {
-            _pressedElement = hit;
-            _pressedDocument = hitDocument;
-            _scrollCandidate = FindScrollable(hit, preferHorizontal: false);
-            _scrollingElement = null;
-            _scrollbarDragElement = TryStartScrollbarDrag(hit, hitDocument, pointer);
-            _inertiaElement = null;
-            _scrollVelocity = Vector2.Zero;
-            _pressPosition = pointer;
-            _lastPointerPosition = pointer;
-            _pressLayoutPosition = _lastLayoutPosition = hitDocument?.ToLayoutPoint(pointer) ?? pointer;
-            Focus(hit, false);
-            hit?.RaisePointerPressed(new UiPointerEvent(hitDocument!.ToLayoutPoint(pointer), Vector2.Zero));
-            if (hit is UiInputField inputField)
-                inputField.BeginPointerSelection(hitDocument!.ToLayoutPoint(pointer));
-            if (_pressedElement is not null)
-                _pressedElement.IsActive = true;
+            // Modal tools own raw input too: do not click or type through to a game document.
+            CancelInputForModal();
         }
-        else if (pointerPressed && _wasPointerPressed && _pressedElement is { } pressed)
+        else
         {
-            var layoutPoint = _pressedDocument?.ToLayoutPoint(pointer) ?? pointer;
-            var pointerDelta = layoutPoint - _lastLayoutPosition;
-            if (_pressedDocument is not null)
-                pressed.RaisePointerMoved(new UiPointerEvent(_pressedDocument.ToLayoutPoint(pointer), pointerDelta));
-            if (_pressedElement is UiInputField selectingInput && _pressedDocument is not null)
-                selectingInput.UpdatePointerSelection(_pressedDocument.ToLayoutPoint(pointer));
-            if (_scrollbarDragElement is not null)
-                DragScrollbar(pointer);
-            var threshold = Settings.DragScrollThreshold;
-            var pressMovement = layoutPoint - _pressLayoutPosition;
-            var exceededThreshold = pressMovement.LengthSquared() >= threshold * threshold;
+            UpdateScrollInertia(deltaTime);
 
-            if (_scrollbarDragElement is null && _scrollingElement is null && _draggingElement is null && exceededThreshold &&
-                _scrollCandidate is { } scrollCandidate &&
-                MovementMatchesScrollAxis(scrollCandidate, pressMovement))
-            {
-                _scrollingElement = scrollCandidate;
-                pressed.IsActive = false;
-            }
-            else if (_scrollingElement is null && _draggingElement is null &&
-                     pressed.IsDraggable && exceededThreshold)
-            {
-                _draggingElement = pressed;
-                pressed.IsDragging = true;
-                pressed.RaiseDragStarted();
-            }
+            var pointer = _renderer.ScreenToGameOutput(_input.PointerPosition);
+            var hitTestStarted = Stopwatch.GetTimestamp();
+            var hit = HitTest(pointer, out var hitDocument);
+            DispatchTouchEvents();
+            hitTestMilliseconds = Stopwatch.GetElapsedTime(hitTestStarted).TotalMilliseconds;
 
-            if (_scrollbarDragElement is not null)
-            {
-                // The thumb owns this pointer sequence; do not start content dragging.
-            }
-            else if (_scrollingElement is not null)
-                DragScroll(pointerDelta, deltaTime);
-            else if (_draggingElement is not null)
-                SetDropTarget(FindDropTarget(hit, _draggingElement));
+            _nextHoveredElements.Clear();
+            // Touch has no persistent hover state. Applying both :hover and :active
+            // doubles style work on every mobile press.
+            if (_input.PointerKind == EPointerKind.Mouse)
+                for (var hovered = hit; hovered is not null; hovered = hovered.Parent)
+                    _nextHoveredElements.Add(hovered);
+            foreach (var hovered in _hoveredElements)
+                if (!_nextHoveredElements.Contains(hovered))
+                    hovered.IsHovered = false;
+            foreach (var hovered in _nextHoveredElements)
+                if (!_hoveredElements.Contains(hovered))
+                    hovered.IsHovered = true;
+            _hoveredElements.Clear();
+            _hoveredElements.AddRange(_nextHoveredElements);
 
-            _lastPointerPosition = pointer;
-            _lastLayoutPosition = layoutPoint;
-        }
-        else if (!pointerPressed && _wasPointerPressed)
-        {
-            var releasedElement = _pressedElement;
-            _pressedElement = null;
-            if (releasedElement is not null)
+            HandleKeyboardFocus();
+            DispatchTextEditingInput();
+            HandleScrolling(hit);
+
+            var activationCanvas = (hitDocument ?? _pressedDocument)?.Canvas ?? _documents.Select(d => d.Canvas).FirstOrDefault(c => c?.CapturesMouseLook == true);
+            var activationKey = activationCanvas is { Interactive: true, RenderMode: EUiRenderMode.WorldSpace } ? activationCanvas.ActivationKey : EKeyboardKey.Undefined;
+            var keyPressed = _focusedElement is not UiInputField && activationKey != EKeyboardKey.Undefined && _input.IsKeyPressed(activationKey);
+            var anyWorldKeyPressed = _focusedElement is not UiInputField && _documents.Any(d => d.CanRender && d.Canvas is
+                { Interactive: true, RenderMode: EUiRenderMode.WorldSpace } c && c.ActivationKey != EKeyboardKey.Undefined && _input.IsKeyPressed(c.ActivationKey));
+            var pointerPressed = _input.IsPrimaryPointerPressed || keyPressed;
+            var pointerCancelled = _input.Touches.Any(touch =>
+                touch.IsPrimary && touch.Phase == ETouchPhase.Cancelled);
+            if (pointerPressed && !_wasPointerPressed)
             {
-                releasedElement.RaisePointerReleased(new UiPointerEvent(
-                    _pressedDocument?.ToLayoutPoint(pointer) ?? pointer,
-                    Vector2.Zero));
-                if (releasedElement is UiInputField inputField)
-                    inputField.EndPointerSelection();
-                releasedElement.IsActive = false;
-                if (_scrollingElement is not null)
+                _pressedElement = hit;
+                _pressedDocument = hitDocument;
+                _scrollCandidate = FindScrollable(hit, preferHorizontal: false);
+                _scrollingElement = null;
+                _scrollbarDragElement = TryStartScrollbarDrag(hit, hitDocument, pointer);
+                _inertiaElement = null;
+                _scrollVelocity = Vector2.Zero;
+                _pressPosition = pointer;
+                _lastPointerPosition = pointer;
+                _pressLayoutPosition = _lastLayoutPosition = hitDocument?.ToLayoutPoint(pointer) ?? pointer;
+                Focus(hit, false);
+                hit?.RaisePointerPressed(new UiPointerEvent(hitDocument!.ToLayoutPoint(pointer), Vector2.Zero));
+                if (hit is UiInputField inputField)
+                    inputField.BeginPointerSelection(hitDocument!.ToLayoutPoint(pointer));
+                if (_pressedElement is not null)
+                    _pressedElement.IsActive = true;
+            }
+            else if (pointerPressed && _wasPointerPressed && _pressedElement is { } pressed)
+            {
+                var layoutPoint = _pressedDocument?.ToLayoutPoint(pointer) ?? pointer;
+                var pointerDelta = layoutPoint - _lastLayoutPosition;
+                if (_pressedDocument is not null)
+                    pressed.RaisePointerMoved(new UiPointerEvent(_pressedDocument.ToLayoutPoint(pointer), pointerDelta));
+                if (_pressedElement is UiInputField selectingInput && _pressedDocument is not null)
+                    selectingInput.UpdatePointerSelection(_pressedDocument.ToLayoutPoint(pointer));
+                if (_scrollbarDragElement is not null)
+                    DragScrollbar(pointer);
+                var threshold = Settings.DragScrollThreshold;
+                var pressMovement = layoutPoint - _pressLayoutPosition;
+                var exceededThreshold = pressMovement.LengthSquared() >= threshold * threshold;
+
+                if (_scrollbarDragElement is null && _scrollingElement is null && _draggingElement is null && exceededThreshold &&
+                    _scrollCandidate is { } scrollCandidate &&
+                    MovementMatchesScrollAxis(scrollCandidate, pressMovement))
                 {
-                    _inertiaElement = _scrollingElement;
-                    _scrollingElement = null;
+                    _scrollingElement = scrollCandidate;
+                    pressed.IsActive = false;
                 }
+                else if (_scrollingElement is null && _draggingElement is null &&
+                         pressed.IsDraggable && exceededThreshold)
+                {
+                    _draggingElement = pressed;
+                    pressed.IsDragging = true;
+                    pressed.RaiseDragStarted();
+                }
+
+                if (_scrollbarDragElement is not null)
+                {
+                    // The thumb owns this pointer sequence; do not start content dragging.
+                }
+                else if (_scrollingElement is not null)
+                    DragScroll(pointerDelta, deltaTime);
                 else if (_draggingElement is not null)
-                {
-                    _dropTarget?.RaiseDropped(_draggingElement);
-                    _draggingElement.IsDragging = false;
-                    _draggingElement.RaiseDragEnded();
-                    _draggingElement = null;
-                    SetDropTarget(null);
-                }
-                else if (!pointerCancelled && ReferenceEquals(releasedElement, hit))
-                    releasedElement.RaiseClicked(
-                        _pressedDocument?.ToLayoutPoint(pointer) ?? pointer);
-            }
-            _scrollbarDragElement = null;
-            _scrollCandidate = null;
-            _pressedDocument = null;
-        }
+                    SetDropTarget(FindDropTarget(hit, _draggingElement));
 
-        _wasPointerPressed = _input.IsPrimaryPointerPressed || anyWorldKeyPressed;
-        var hoveredInput = hit is not null || _pressedElement is not null || _scrollingElement is not null;
-        var pointerCanvas = (hitDocument ?? _pressedDocument)?.Canvas;
-        var lookRay = pointerCanvas?.UsesViewRay ?? false;
-        var surfaceCapture = _documents.Any(d => d.CanRender && d.Canvas is { CapturesMouseLook: true });
-        _inputCapture.SuppressMouse = hoveredInput && !lookRay && !surfaceCapture;
-        _inputCapture.SuppressMouseButtons = hoveredInput || surfaceCapture;
-        _inputCapture.SuppressMouseMotion = surfaceCapture || hoveredInput && !lookRay;
-        _inputCapture.SuppressedKey = activationKey;
-        _inputCapture.SuppressKeyboard =
-            _focusedElement?.TagName is "input" or "input-field" or "textarea" or "select";
-        if (_focusedElement is UiInputField focusedInput)
-            focusedInput.UpdateInput(deltaTime);
+                _lastPointerPosition = pointer;
+                _lastLayoutPosition = layoutPoint;
+            }
+            else if (!pointerPressed && _wasPointerPressed)
+            {
+                var releasedElement = _pressedElement;
+                _pressedElement = null;
+                if (releasedElement is not null)
+                {
+                    releasedElement.RaisePointerReleased(new UiPointerEvent(
+                        _pressedDocument?.ToLayoutPoint(pointer) ?? pointer,
+                        Vector2.Zero));
+                    if (releasedElement is UiInputField inputField)
+                        inputField.EndPointerSelection();
+                    releasedElement.IsActive = false;
+                    if (_scrollingElement is not null)
+                    {
+                        _inertiaElement = _scrollingElement;
+                        _scrollingElement = null;
+                    }
+                    else if (_draggingElement is not null)
+                    {
+                        _dropTarget?.RaiseDropped(_draggingElement);
+                        _draggingElement.IsDragging = false;
+                        _draggingElement.RaiseDragEnded();
+                        _draggingElement = null;
+                        SetDropTarget(null);
+                    }
+                    else if (!pointerCancelled && ReferenceEquals(releasedElement, hit))
+                        releasedElement.RaiseClicked(
+                            _pressedDocument?.ToLayoutPoint(pointer) ?? pointer);
+                }
+                _scrollbarDragElement = null;
+                _scrollCandidate = null;
+                _pressedDocument = null;
+            }
+
+            _wasPointerPressed = _input.IsPrimaryPointerPressed || anyWorldKeyPressed;
+            var hoveredInput = hit is not null || _pressedElement is not null || _scrollingElement is not null;
+            var pointerCanvas = (hitDocument ?? _pressedDocument)?.Canvas;
+            var lookRay = pointerCanvas?.UsesViewRay ?? false;
+            var surfaceCapture = _documents.Any(d => d.CanRender && d.Canvas is { CapturesMouseLook: true });
+            _inputCapture.SuppressMouse = hoveredInput && !lookRay && !surfaceCapture;
+            _inputCapture.SuppressMouseButtons = hoveredInput || surfaceCapture;
+            _inputCapture.SuppressMouseMotion = surfaceCapture || hoveredInput && !lookRay;
+            _inputCapture.SuppressedKey = activationKey;
+            _inputCapture.SuppressKeyboard =
+                _focusedElement?.TagName is "input" or "input-field" or "textarea" or "select";
+            if (_focusedElement is UiInputField focusedInput)
+                focusedInput.UpdateInput(deltaTime);
+        }
         var inputMilliseconds = Stopwatch.GetElapsedTime(inputStarted).TotalMilliseconds;
         var totalAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBeforeUpdate;
         _statistics.RecordUpdate(
@@ -439,6 +448,33 @@ public sealed class UiModule :
             layoutAllocatedBytes,
             animationAllocatedBytes,
             Math.Max(0, totalAllocatedBytes - layoutAllocatedBytes - animationAllocatedBytes));
+    }
+
+    private void CancelInputForModal()
+    {
+        while (_keyEvents.TryDequeue(out _)) { }
+        while (_textEvents.TryDequeue(out _)) { }
+        if (_pressedElement is UiInputField field) field.EndPointerSelection();
+        if (_pressedElement is not null) _pressedElement.IsActive = false;
+        if (_draggingElement is not null)
+        {
+            _draggingElement.IsDragging = false;
+            _draggingElement.RaiseDragEnded();
+        }
+        foreach (var hovered in _hoveredElements) hovered.IsHovered = false;
+        _hoveredElements.Clear();
+        _nextHoveredElements.Clear();
+        _pressedElement = _draggingElement = _scrollCandidate = _scrollingElement = _scrollbarDragElement = _inertiaElement = null;
+        _pressedDocument = null;
+        _scrollVelocity = Vector2.Zero;
+        _touchCaptures.Clear();
+        SetDropTarget(null);
+        Focus(null);
+        _wasPointerPressed = _input.IsPrimaryPointerPressed;
+        _wasTabPressed = _input.IsKeyPressed(EKeyboardKey.Tab);
+        _inputCapture.SuppressMouse = _inputCapture.SuppressMouseMotion = _inputCapture.SuppressMouseButtons = false;
+        _inputCapture.SuppressKeyboard = false;
+        _inputCapture.SuppressedKey = EKeyboardKey.Undefined;
     }
 
     private UiElement? HitTest(Vector2 outputPoint, out UiDocument? hitDocument)

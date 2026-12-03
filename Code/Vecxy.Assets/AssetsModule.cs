@@ -41,7 +41,8 @@ public sealed class AssetsModule :
     IModule,
     IModule.IUpdatable,
     IAssetsManager,
-    IConfigProvider
+    IConfigProvider,
+    IConfigEditor
 {
     public sealed class Options
     {
@@ -52,6 +53,10 @@ public sealed class AssetsModule :
             TimeSpan.FromMilliseconds(150);
         public string? PackagesDirectory { get; init; }
         public string? ApplicationId { get; init; }
+        /// <summary>Optional source Assets root. Otherwise only a Debug source-project hint is used.</summary>
+        public string? ConfigSourceDirectory { get; init; }
+        /// <summary>User data root containing per-asset YAML overrides, e.g. Configs/Player.yaml.</summary>
+        public string? ConfigOverridesDirectory { get; init; }
         public string? PackageCacheDirectory { get; init; }
         public IRemotePackageTransport? RemoteTransport { get; init; }
     }
@@ -60,7 +65,7 @@ public sealed class AssetsModule :
     {
         private readonly Options _options;
 
-        protected override IReadOnlyList<Type> Exports => [typeof(IAssetsManager), typeof(IConfigProvider)];
+        protected override IReadOnlyList<Type> Exports => [typeof(IAssetsManager), typeof(IConfigProvider), typeof(IConfigEditor)];
 
         public Definition(Options? options = null)
         {
@@ -101,6 +106,9 @@ public sealed class AssetsModule :
     private AssetManifest? _manifest;
     private readonly List<AssetPackageLease> _startupPackageLeases = [];
     private bool _disposed;
+    private readonly string? _configSourceDirectory;
+    private readonly string _configOverridesDirectory;
+    private readonly HashSet<string> _watchedDirectories = new(StringComparer.Ordinal);
 
     public string AssetsDirectory { get; }
     public AssetRegistry Registry { get; } = new();
@@ -134,6 +142,17 @@ public sealed class AssetsModule :
                 StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        var sourceProject = Assembly.GetEntryAssembly()?.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "VecxySourceProject")?.Value;
+        _configSourceDirectory = options.ConfigSourceDirectory is not null
+            ? (Directory.Exists(options.ConfigSourceDirectory) ? Path.GetFullPath(options.ConfigSourceDirectory) : null)
+            : sourceProject is not null && File.Exists(sourceProject) &&
+              Directory.Exists(Path.Combine(Path.GetDirectoryName(sourceProject)!, "Assets"))
+                ? Path.Combine(Path.GetDirectoryName(sourceProject)!, "Assets") : null;
+        var applicationId = options.ApplicationId ?? Assembly.GetEntryAssembly()?.GetName().Name ?? "Vecxy.Game";
+        _configOverridesDirectory = Path.GetFullPath(options.ConfigOverridesDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+            applicationId));
         _importContext = new AssetImportContext(
             AssetsDirectory,
             _assetDirectories,
@@ -280,7 +299,7 @@ public sealed class AssetsModule :
         using var source = Load<TextAsset>(path);
         var config = new ConfigRef<T>(
             source,
-            () => _importContext.ReadAllTextLayers(path),
+            () => ReadConfigLayers(path),
             UnregisterConfigRef);
         RegisterConfigRef(config);
         return config;
@@ -323,23 +342,63 @@ public sealed class AssetsModule :
                 $"Config '{config.Path}' does not implement IYamlConfig.");
         }
 
+        yamlConfig.Validate();
+        var fullPath = GetSavePath(config);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        var temporary = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            yamlConfig.Validate();
+            File.WriteAllText(temporary, ConfigSerializer.Serialize(value));
+            File.Move(temporary, fullPath, overwrite: true);
         }
-        catch (Exception e)
-        {
-            throw new ValidationException($"Config '{config.Path}' no validate!", e);
-        }
-       
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        if (_options.HotReloadEnabled && !Directory.Exists(_configSourceDirectory))
+            WatchDirectory(_configOverridesDirectory);
+        Reload(Find(config.Path));
+    }
 
-        var fullPath = Path.Combine(AssetsDirectory, config.Path);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        var yaml = ConfigSerializer.Serialize(value);
-        File.WriteAllText(fullPath, yaml);
+    public string GetSavePath(IConfigRef config) => Path.Combine(
+        Directory.Exists(_configSourceDirectory) ? _configSourceDirectory! : _configOverridesDirectory, NormalizePath(config.Path));
 
-        var assetId = Find(config.Path);
-        Reload(assetId);
+    public object CreateSnapshot(IConfigRef config)
+    {
+        if (!config.TryGetUntypedValue(out var value) || value is null)
+            throw new InvalidDataException($"Config '{config.Path}' has no valid value.", config.LastError);
+        return YamlConfigSerializer.Clone(value, ConfigSerializer);
+    }
+
+    public void PreviewConfig(IConfigRef config, object value)
+    {
+        if (!config.ValueType.IsInstanceOfType(value) || value is not IYamlConfig yaml)
+            throw new ArgumentException("Config preview has the wrong type.", nameof(value));
+        yaml.Validate();
+        // Never expose the editor's draft to runtime consumers. Invalid subsequent edits stay isolated.
+        foreach (var target in _configRefs.GetValueOrDefault(config.Path)?.ToArray() ?? [])
+            if (target is IEditableConfigRef editable)
+                editable.SetPreview(YamlConfigSerializer.Clone(value, ConfigSerializer));
+    }
+
+    public void RevertConfig(IConfigRef config)
+    {
+        foreach (var target in _configRefs.GetValueOrDefault(config.Path)?.ToArray() ?? [])
+            if (target is IEditableConfigRef editable) editable.SetPreview(null);
+    }
+
+    private IReadOnlyList<string> ReadConfigLayers(string path)
+    {
+        var sources = _importContext.ReadAllTextLayers(path).ToList();
+        var root = Directory.Exists(_configSourceDirectory) ? _configSourceDirectory! : _configOverridesDirectory;
+        var file = Path.Combine(root, NormalizePath(path));
+        if (File.Exists(file)) sources.Insert(0, File.ReadAllText(file));
+        return sources;
+    }
+
+    private void WatchDirectory(string directory)
+    {
+        if (!_watchedDirectories.Add(directory) || !Directory.Exists(directory)) return;
+        var watcher = new AssetFileWatcher(directory);
+        watcher.Start();
+        _fileWatchers.Add(watcher);
     }
 
     public AssetRef<T> Load<T>(AssetId id) where T : class
@@ -490,21 +549,15 @@ public sealed class AssetsModule :
         foreach (var directory in _assetDirectories)
             Logger.Info($"Additional assets directory: {directory}");
 
-        if (_options.HotReloadEnabled && packagesDirectory is null)
+        if (_options.HotReloadEnabled)
         {
-            foreach (var directory in new[] { AssetsDirectory }.Concat(_assetDirectories))
-            {
-                if (!Directory.Exists(directory))
-                {
-                    Logger.Warning($"Cannot watch missing assets directory: {directory}");
-                    continue;
-                }
-
-                var watcher = new AssetFileWatcher(directory);
-                watcher.Start();
-                _fileWatchers.Add(watcher);
-            }
-            Logger.Info("Asset hot reload is enabled.");
+            if (packagesDirectory is null)
+                foreach (var directory in new[] { AssetsDirectory }.Concat(_assetDirectories))
+                    if (Directory.Exists(directory)) WatchDirectory(directory);
+            // Config files remain editable even when other assets are read from VPack.
+            if (_configSourceDirectory is not null) WatchDirectory(_configSourceDirectory);
+            else if (Directory.Exists(_configOverridesDirectory)) WatchDirectory(_configOverridesDirectory);
+            Logger.Info("Asset/config hot reload is enabled.");
         }
     }
 
@@ -543,8 +596,9 @@ public sealed class AssetsModule :
             return;
         }
 
-        var fullPath = Path.Combine(AssetsDirectory, path.Replace('/', Path.DirectorySeparatorChar));
-        if (!File.Exists(fullPath))
+        if (FindPackagesDirectory() is not null && !_configRefs.ContainsKey(path)) return;
+        var fullPath = _importContext.GetFullPath(path);
+        if (!_configRefs.ContainsKey(path) && !File.Exists(fullPath))
         {
             Logger.Error($"[Vecxy Assets]\n\nMissing:\n{id}\n{path}");
             return;
@@ -568,6 +622,7 @@ public sealed class AssetsModule :
         foreach (var watcher in _fileWatchers)
             watcher.Dispose();
         _fileWatchers.Clear();
+        _watchedDirectories.Clear();
         _pendingReloads.Clear();
     }
 

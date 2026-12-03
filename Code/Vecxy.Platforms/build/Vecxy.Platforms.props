@@ -34,6 +34,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)VecxyDesktopHost.cs" Link="Generated\VecxyDesktopHost.g.cs" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(VecxyPlatform)' == 'Desktop' and '$(Configuration)' == 'Debug'">
+    <AssemblyMetadata Include="VecxySourceProject" Value="$(MSBuildProjectFullPath)" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(VecxyPlatform)' == 'Desktop' and '$(VecxyBuildVPack)' != 'true'">
     <AssemblyMetadata Include="VecxyAssetsDirectory" Value="$(MSBuildProjectDirectory)/Assets" />
     <AssemblyMetadata Include="VecxyAdditionalAssetsDirectory" Value="$(MSBuildThisFileDirectory)../../Vecxy.Engine/Assets" />

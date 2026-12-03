@@ -10,6 +10,7 @@
     <Project Path="Code/Vecxy.Diagnostics/Vecxy.Diagnostics.csproj" />
     <Project Path="Code/Vecxy.Editor/Vecxy.Editor.csproj" />
     <Project Path="Code/Vecxy.Engine/Vecxy.Engine.csproj" />
+    <Project Path="Code/Vecxy.ImGui/Vecxy.ImGui.csproj" />
     <Project Path="Code/Vecxy.Input/Vecxy.Input.csproj" />
     <Project Path="Code/Vecxy.Kernel/Vecxy.Kernel.csproj" />
     <Project Path="Code/Vecxy.Messaging/Vecxy.Messaging.csproj" />

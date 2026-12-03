@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="ImGui.NET" Version="1.90.8.1" />
+    <PackageReference Include="Silk.NET.OpenGL.Extensions.ImGui" Version="2.23.0" />
+    <ProjectReference Include="../Vecxy.Input/Vecxy.Input.csproj" />
+    <ProjectReference Include="../Vecxy.Rendering/Vecxy.Rendering.csproj" />
+  </ItemGroup>
+</Project>

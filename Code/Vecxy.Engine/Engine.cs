@@ -241,9 +241,6 @@ public sealed class Engine : IDisposable
 
     private void RunLoop()
     {
-        var targetFrameRate = Math.Max(1, _options.TargetFrameRate);
-        var targetTicksPerFrame = Stopwatch.Frequency / targetFrameRate;
-
         var stopwatch = Stopwatch.StartNew();
         var lastFrameTicks = stopwatch.ElapsedTicks;
 
@@ -266,6 +263,8 @@ public sealed class Engine : IDisposable
             Render();
             DismissSplashScreen();
 
+            var targetTicksPerFrame = _options.TargetFrameRate > 0
+                ? Stopwatch.Frequency / _options.TargetFrameRate : 0;
             WaitForNextFrame(stopwatch, frameStartTicks, targetTicksPerFrame);
         }
     }

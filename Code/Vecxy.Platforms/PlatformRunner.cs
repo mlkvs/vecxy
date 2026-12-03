@@ -40,7 +40,7 @@ public static class PlatformRunner
         var assetsDirectory = Assembly.GetEntryAssembly()?
             .GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(attribute => attribute.Key == "VecxyAssetsDirectory")?.Value;
-        assetsDirectory = Path.GetFullPath(assetsDirectory ??
+        assetsDirectory = Path.GetFullPath((Directory.Exists(assetsDirectory) ? assetsDirectory : null) ??
             Path.Combine(AppContext.BaseDirectory, "Assets"));
         var openBootstrapAsset = DesktopBootstrapAssets.CreateReader(AppContext.BaseDirectory);
         Run(
@@ -54,7 +54,7 @@ public static class PlatformRunner
         var assetsDirectory = Assembly.GetEntryAssembly()?
             .GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(attribute => attribute.Key == "VecxyAssetsDirectory")?.Value;
-        assetsDirectory = Path.GetFullPath(assetsDirectory ??
+        assetsDirectory = Path.GetFullPath((Directory.Exists(assetsDirectory) ? assetsDirectory : null) ??
             Path.Combine(AppContext.BaseDirectory, "Assets"));
         var openBootstrapAsset = DesktopBootstrapAssets.CreateReader(AppContext.BaseDirectory);
         Run(
