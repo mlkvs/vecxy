@@ -154,7 +154,9 @@ internal sealed class UiRenderer : IDisposable
         {
             _worldDocuments.Clear();
             foreach (var candidate in documents)
-                if (candidate.RenderMode == EUiRenderMode.WorldSpace && candidate.CanRender && candidate.Canvas?.SceneInstance == worldContext.Scene)
+                if (candidate.RenderMode == EUiRenderMode.WorldSpace && candidate.CanRender &&
+                    candidate.Canvas?.SceneInstance == worldContext.Scene &&
+                    candidate.Canvas.IgnorePostProcessing == worldContext.AfterPostProcessing)
                     _worldDocuments.Add(candidate);
             var cameraPosition = worldContext.Camera.Transform.WorldPosition;
             _worldDocuments.Sort((a,b) =>

@@ -125,6 +125,179 @@ uniform DirectionalLight uDirectionalLights[4];
 
 out vec4 oColor;
 
+uniform int uLinearOutput;
+uniform int uSsaoEnabled;
+uniform sampler2D uSsao;
+uniform sampler2D uWorldDepth;
+uniform int uDepthCullEnabled;
+uniform vec2 uRenderSize;
+uniform sampler2DArray uShadowTexture;
+uniform int uShadowCount;
+uniform mat4 uShadowMatrices[24];
+uniform int uDirectionalShadowMap[4];
+uniform int uPointShadowMap[8];
+uniform vec2 uPointShadowDepth[8];
+uniform int uSpotShadowMap[8];
+uniform float uShadowSoftness;
+uniform float uShadowBias;
+uniform float uShadowNormalBias;
+uniform float uShadowDistance;
+
+#ifdef VECXY_NATIVE_POINT_SHADOWS
+#ifdef VECXY_POINT_CUBE_ARRAY
+uniform samplerCubeArrayShadow uPointShadowsArray;
+#else
+uniform samplerCubeShadow uPointShadow0;
+uniform samplerCubeShadow uPointShadow1;
+uniform samplerCubeShadow uPointShadow2;
+uniform samplerCubeShadow uPointShadow3;
+#endif
+uniform int uPointShadowSlots[8];
+
+float pointShadowCompare(int slot, vec3 ray, float reference)
+{
+    if (reference <= 0.0) return 1.0;
+    if (reference > 1.0) return 0.0;
+#ifdef VECXY_POINT_CUBE_ARRAY
+    return texture(uPointShadowsArray, vec4(ray, float(slot)), reference);
+#else
+    vec4 lookup = vec4(ray, reference);
+    // Constant sampler indices remain compatible with OpenGL 3.3 / GLES 3.
+    if (slot == 0) return textureGrad(uPointShadow0, lookup, vec3(0), vec3(0));
+    if (slot == 1) return textureGrad(uPointShadow1, lookup, vec3(0), vec3(0));
+    if (slot == 2) return textureGrad(uPointShadow2, lookup, vec3(0), vec3(0));
+    return textureGrad(uPointShadow3, lookup, vec3(0), vec3(0));
+#endif
+}
+#endif
+
+int cubeFace(vec3 d)
+{
+    vec3 a = abs(d);
+    if (a.x >= a.y && a.x >= a.z) return d.x >= 0.0 ? 0 : 1;
+    if (a.y >= a.z) return d.y >= 0.0 ? 2 : 3;
+    return d.z >= 0.0 ? 4 : 5;
+}
+
+// The same 90-degree projection as the six shadow cameras, without a
+// dynamically indexed matrix multiplication for every PCF tap.
+vec3 pointShadowProjection(vec3 ray, float inverseDistance, vec2 depth, out int face)
+{
+    face = cubeFace(ray);
+    vec3 a = abs(ray);
+    float major;
+    vec2 uv;
+    if (face == 0) { major = a.x; uv = vec2(-ray.z, -ray.y); }
+    else if (face == 1) { major = a.x; uv = vec2(ray.z, -ray.y); }
+    else if (face == 2) { major = a.y; uv = vec2(ray.x, ray.z); }
+    else if (face == 3) { major = a.y; uv = vec2(ray.x, -ray.z); }
+    else if (face == 4) { major = a.z; uv = vec2(ray.x, -ray.y); }
+    else { major = a.z; uv = vec2(-ray.x, -ray.y); }
+    return vec3(uv / major * 0.5 + 0.5,
+        depth.x - depth.y * inverseDistance * length(ray) / major);
+}
+
+#ifdef VECXY_NATIVE_POINT_SHADOWS
+float nativePointVisibility(int light, vec3 normal, vec3 lightDirection, float cameraDistance)
+{
+    int slot = uPointShadowSlots[light];
+    if (slot < 0) return 1.0;
+    float slope = 1.0 - max(dot(normal, lightDirection), 0.0);
+    vec3 receiver = vWorldPosition + normal * (uShadowNormalBias * slope);
+    vec3 delta = receiver - uPointLights[light].position;
+    vec3 original = vWorldPosition - uPointLights[light].position;
+    vec3 absoluteOriginal = abs(original);
+    float faceDistance;
+    if (absoluteOriginal.x >= absoluteOriginal.y && absoluteOriginal.x >= absoluteOriginal.z)
+        faceDistance = original.x >= 0.0 ? delta.x : -delta.x;
+    else if (absoluteOriginal.y >= absoluteOriginal.z)
+        faceDistance = original.y >= 0.0 ? delta.y : -delta.y;
+    else faceDistance = original.z >= 0.0 ? delta.z : -delta.z;
+    if (faceDistance <= 0.0) return 1.0;
+    vec2 depth = uPointShadowDepth[light];
+    float centerDepth = depth.x - depth.y / faceDistance;
+    if (centerDepth <= 0.0 || centerDepth >= 1.0) return 1.0;
+    float inverseDistance = inversesqrt(dot(delta, delta));
+    vec3 direction = delta * inverseDistance;
+    vec3 tangent = normalize(cross(abs(lightDirection.y) < .99 ? vec3(0,1,0) : vec3(0,0,1), lightDirection));
+    vec3 bitangent = cross(lightDirection, tangent);
+    vec2 texel = 1.0 / vec2(textureSize(uShadowTexture, 0).xy);
+    int count = uShadowSoftness <= 0.0 ? 1 : ((uShadowSoftness >= .75 && uShadowSoftness <= 1.5) ? 4 : 16);
+    float visibility = 0.0;
+    float bias = uShadowBias * (1.0 + 2.0 * slope);
+    for (int tap = 0; tap < 16; ++tap)
+    {
+        if (tap >= count) break;
+        vec2 offset = vec2(0);
+        if (count == 4) offset = vec2((tap & 1) == 0 ? -.45 : .45, (tap & 2) == 0 ? -.45 : .45);
+        else if (count == 16)
+        {
+            float phi = float(tap) * 2.39996323;
+            offset = vec2(cos(phi), sin(phi)) * sqrt((float(tap) + .5) / 16.0);
+        }
+        offset *= uShadowSoftness * texel;
+        vec3 ray = direction + 2.0 * (tangent * offset.x + bitangent * offset.y);
+        vec3 absoluteRay = abs(ray);
+        float major = max(absoluteRay.x, max(absoluteRay.y, absoluteRay.z));
+        float reference = depth.x - depth.y * inverseDistance * length(ray) / major - bias;
+        visibility += pointShadowCompare(slot, ray, reference);
+    }
+    float fade = smoothstep(uShadowDistance * .85, uShadowDistance, cameraDistance);
+    return mix(visibility / float(count), 1.0, fade);
+}
+#endif
+
+float lightVisibility(int type, int light, vec3 normal, vec3 lightDirection)
+{
+    float cameraDistance = length(uCameraPosition - vWorldPosition);
+    if (cameraDistance >= uShadowDistance) return 1.0;
+    if (uShadowCount == 0) return 1.0;
+#ifdef VECXY_NATIVE_POINT_SHADOWS
+    if (type == 1) return nativePointVisibility(light, normal, lightDirection, cameraDistance);
+#endif
+    int map = type == 0 ? uDirectionalShadowMap[light] : (type == 1 ? uPointShadowMap[light] : uSpotShadowMap[light]);
+    if (map < 0) return 1.0;
+    int firstMap = map;
+    if (type == 1) map += cubeFace(vWorldPosition - uPointLights[light].position);
+    float slope = 1.0 - max(dot(normal, lightDirection), 0.0);
+    vec3 receiver = vWorldPosition + normal * (uShadowNormalBias * slope);
+    vec4 clip = uShadowMatrices[map] * vec4(receiver, 1.0);
+    if (clip.w <= 0.0) return 1.0;
+    vec3 p = clip.xyz / clip.w * 0.5 + 0.5;
+    if (p.z <= 0.0 || p.z >= 1.0) return 1.0;
+    if (type != 1 && (any(lessThanEqual(p.xy, vec2(0))) || any(greaterThanEqual(p.xy, vec2(1))))) return 1.0;
+    float bias = uShadowBias * (1.0 + 2.0 * slope);
+    vec2 texel = 1.0 / vec2(textureSize(uShadowTexture, 0).xy);
+    float visibility = 0.0;
+    vec3 shadowTangent = normalize(cross(abs(lightDirection.y) < 0.99 ? vec3(0,1,0) : vec3(0,0,1), lightDirection));
+    vec3 shadowBitangent = cross(lightDirection, shadowTangent);
+    vec3 pointDelta = type == 1 ? receiver - uPointLights[light].position : vec3(0,0,1);
+    float pointInverseDistance = inversesqrt(dot(pointDelta, pointDelta));
+    vec3 pointDirection = pointDelta * pointInverseDistance;
+    // Fixed disk PCF gives stable soft edges; softness is measured in shadow texels.
+    for (int tap = 0; tap < 16; ++tap)
+    {
+        float angle = float(tap) * 2.39996323;
+        float radius = sqrt((float(tap) + 0.5) / 16.0) * uShadowSoftness;
+        vec2 offset = vec2(cos(angle), sin(angle)) * radius * texel;
+        vec3 samplePosition = vec3(p.xy + offset, p.z);
+        int sampleMap = map;
+        if (type == 1)
+        {
+            // Reproject taps across adjacent cube faces instead of clamping at a seam.
+            vec3 ray = pointDirection + 2.0 * (shadowTangent * offset.x + shadowBitangent * offset.y);
+            int face;
+            samplePosition = pointShadowProjection(ray, pointInverseDistance, uPointShadowDepth[light], face);
+            sampleMap = firstMap + face;
+        }
+        if (any(lessThan(samplePosition.xy,vec2(0))) || any(greaterThan(samplePosition.xy,vec2(1)))) visibility += 1.0;
+        else visibility += samplePosition.z - bias <= texture(uShadowTexture, vec3(samplePosition.xy, float(sampleMap))).r ? 1.0 : 0.0;
+    }
+    visibility /= 16.0;
+    float fade = smoothstep(uShadowDistance * 0.85, uShadowDistance, cameraDistance);
+    return mix(visibility, 1.0, fade);
+}
+
 float computeRangeFalloff(float distanceToLight, float range)
 {
     if (range <= 0.0)
@@ -251,6 +424,11 @@ vec3 evaluateDirectLight(
 
 void main()
 {
+    // Reject fully hidden surfaces before the expensive lighting/PCF work.
+    // Leave the normal depth test in charge of ties and transparent surfaces.
+    if (uDepthCullEnabled != 0 && gl_FragCoord.z >
+        texture(uWorldDepth, gl_FragCoord.xy / uRenderSize).r + 2.0 / 16777215.0)
+        discard;
     bool decal = uDecalEnabled != 0;
     vec2 uv = vTexCoord * uTextureTiling + uTextureOffset;
     vec4 textureColor;
@@ -307,13 +485,17 @@ void main()
         uAmbientSkyColor,
         upFactor);
     vec3 directLighting = vec3(0.0);
+    vec3 inScattering = vec3(0.0);
+    bool scatter = uFogEnabled != 0 && uFogVolumetricStrength > 0.0;
 
     for (int i = 0; i < uDirectionalLightCount; ++i)
     {
         vec3 lightDirection = normalize(-uDirectionalLights[i].direction);
+        if (scatter) inScattering += uDirectionalLights[i].color * uDirectionalLights[i].intensity;
+        if (dot(normal, lightDirection) <= 0.0 || uDirectionalLights[i].intensity <= 0.0) continue;
         vec3 radiance =
             uDirectionalLights[i].color *
-            uDirectionalLights[i].intensity;
+            uDirectionalLights[i].intensity * lightVisibility(0, i, normal, lightDirection);
         directLighting += evaluateDirectLight(
             normal,
             viewDirection,
@@ -333,10 +515,12 @@ void main()
             : vec3(0.0, 1.0, 0.0);
 
         float attenuation = computeRangeFalloff(distanceToLight, uPointLights[i].range);
+        if (scatter) inScattering += uPointLights[i].color * uPointLights[i].intensity * attenuation;
+        if (attenuation <= 0.0 || dot(normal, lightDirection) <= 0.0 || uPointLights[i].intensity <= 0.0) continue;
         vec3 radiance =
             uPointLights[i].color *
             uPointLights[i].intensity *
-            attenuation;
+            attenuation * lightVisibility(1, i, normal, lightDirection);
         directLighting += evaluateDirectLight(
             normal,
             viewDirection,
@@ -366,10 +550,12 @@ void main()
 
         float attenuation =
             computeRangeFalloff(distanceToLight, uSpotLights[i].range) * cone;
+        if (scatter) inScattering += uSpotLights[i].color * uSpotLights[i].intensity * attenuation;
+        if (attenuation <= 0.0 || dot(normal, lightDirection) <= 0.0 || uSpotLights[i].intensity <= 0.0) continue;
         vec3 radiance =
             uSpotLights[i].color *
             uSpotLights[i].intensity *
-            attenuation;
+            attenuation * lightVisibility(2, i, normal, lightDirection);
         directLighting += evaluateDirectLight(
             normal,
             viewDirection,
@@ -389,11 +575,12 @@ void main()
         max(dot(normal, viewDirection), 0.0),
         mix(vec3(0.04), baseColor, metallic)) * (1.0 - roughness) * uSpecularStrength * 4.0;
     vec3 indirectDiffuse = baseColor * ambientLighting * (1.0 - metallic);
+    float ao = uSsaoEnabled != 0 ? texture(uSsao, gl_FragCoord.xy / uRenderSize).r : 1.0;
     vec3 litColor =
-        (indirectDiffuse + directLighting + environmentSpecular + (decal ? vec3(0.0) : uEmissiveColor.rgb)) *
+        ((indirectDiffuse + environmentSpecular) * ao + directLighting + (decal ? vec3(0.0) : uEmissiveColor.rgb)) *
         uExposure;
     vec3 mapped = vec3(1.0) - exp(-litColor);
-    vec3 gammaCorrected = pow(mapped, vec3(1.0 / 2.2));
+    vec3 gammaCorrected = uLinearOutput != 0 ? litColor : pow(mapped, vec3(1.0 / 2.2));
 
     if (uFogEnabled != 0)
     {
@@ -402,59 +589,10 @@ void main()
             computeBaseFogFactor(distanceToCamera) *
             computeHeightFogFactor(vWorldPosition.y);
 
-        vec3 fogColor = uFogColor;
+        vec3 fogColor = uLinearOutput != 0 ? pow(max(uFogColor, vec3(0)), vec3(2.2)) : uFogColor;
 
         if (uFogVolumetricStrength > 0.0)
         {
-            vec3 inScattering = vec3(0.0);
-
-            for (int i = 0; i < uDirectionalLightCount; ++i)
-            {
-                inScattering +=
-                    uDirectionalLights[i].color *
-                    uDirectionalLights[i].intensity;
-            }
-
-            for (int i = 0; i < uPointLightCount; ++i)
-            {
-                vec3 toLight = uPointLights[i].position - vWorldPosition;
-                float distanceToLight = length(toLight);
-                float attenuation =
-                    computeRangeFalloff(distanceToLight, uPointLights[i].range);
-
-                inScattering +=
-                    uPointLights[i].color *
-                    uPointLights[i].intensity *
-                    attenuation;
-            }
-
-            for (int i = 0; i < uSpotLightCount; ++i)
-            {
-                vec3 toLight = uSpotLights[i].position - vWorldPosition;
-                float distanceToLight = length(toLight);
-                vec3 lightDirection = distanceToLight > 0.0
-                    ? toLight / distanceToLight
-                    : vec3(0.0, 1.0, 0.0);
-
-                float spotCos = dot(-lightDirection, normalize(uSpotLights[i].direction));
-                float cone = smoothstep(
-                    uSpotLights[i].outerConeCos,
-                    max(uSpotLights[i].innerConeCos, uSpotLights[i].outerConeCos + 0.00001),
-                    spotCos);
-
-                if (cone <= 0.0)
-                    continue;
-
-                float attenuation =
-                    computeRangeFalloff(distanceToLight, uSpotLights[i].range) *
-                    cone;
-
-                inScattering +=
-                    uSpotLights[i].color *
-                    uSpotLights[i].intensity *
-                    attenuation;
-            }
-
             fogColor += inScattering * uExposure * uFogVolumetricStrength;
         }
 

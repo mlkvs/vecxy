@@ -7,6 +7,7 @@ public sealed class SceneRenderTarget : IRenderTarget, IDisposable
 {
     private readonly GraphicsDevice _device;
     private readonly bool _sampleDepth;
+    private readonly bool _hdr, _singleChannel, _depthBuffer;
     private uint _framebuffer;
     private Texture? _colorTexture;
     private uint _depthRenderbuffer;
@@ -19,10 +20,13 @@ public sealed class SceneRenderTarget : IRenderTarget, IDisposable
     public Texture ColorTexture => _colorTexture ??
         throw new InvalidOperationException("Render target is not initialized.");
 
-    internal SceneRenderTarget(GraphicsDevice device, bool sampleDepth = false)
+    internal SceneRenderTarget(GraphicsDevice device, bool sampleDepth = false, bool hdr = false, bool singleChannel = false, bool depthBuffer = true)
     {
         _device = device;
         _sampleDepth = sampleDepth;
+        _hdr = hdr;
+        _singleChannel = singleChannel;
+        _depthBuffer = depthBuffer;
     }
 
     public void EnsureSize(int width, int height)
@@ -125,12 +129,12 @@ public sealed class SceneRenderTarget : IRenderTarget, IDisposable
         gl.TexImage2D(
             TextureTarget.Texture2D,
             0,
-            InternalFormat.Rgba8,
+            _hdr ? (_singleChannel ? InternalFormat.R16f : InternalFormat.Rgba16f) : (_singleChannel ? InternalFormat.R8 : InternalFormat.Rgba8),
             (uint)width,
             (uint)height,
             0,
-            PixelFormat.Rgba,
-            PixelType.UnsignedByte,
+            _singleChannel ? PixelFormat.Red : PixelFormat.Rgba,
+            _hdr ? PixelType.Float : PixelType.UnsignedByte,
             null);
         gl.TexParameter(
             TextureTarget.Texture2D,
@@ -165,7 +169,7 @@ public sealed class SceneRenderTarget : IRenderTarget, IDisposable
             gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment,
                 TextureTarget.Texture2D, handle, 0);
         }
-        else
+        else if (_depthBuffer)
         {
             _depthRenderbuffer = gl.GenRenderbuffer();
             gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _depthRenderbuffer);

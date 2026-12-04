@@ -110,6 +110,19 @@ public sealed class Camera : AComponent
     public Vector4 ClearColor { get; set; } =
         new(0.02f, 0.03f, 0.05f, 1.0f);
 
+    private RenderQualityConfig _renderQuality = new();
+
+    public RenderQualityConfig RenderQuality
+    {
+        get => _renderQuality;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            value.Validate();
+            _renderQuality = value;
+        }
+    }
+
     public bool UsePostProcessing { get; set; }
 
     public int Priority { get; set; }

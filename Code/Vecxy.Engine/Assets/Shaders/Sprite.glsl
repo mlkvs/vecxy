@@ -22,6 +22,7 @@ void main()
 in vec2 vTexCoord;
 
 uniform sampler2D uTexture;
+uniform int uLinearOutput;
 uniform vec4 uColor;
 uniform float uAlphaCutoff;
 uniform int uFlipX;
@@ -45,5 +46,6 @@ void main()
     if (color.a <= uAlphaCutoff)
         discard;
 
+    if (uLinearOutput != 0) color.rgb = pow(max(color.rgb, vec3(0)), vec3(2.2));
     oColor = color;
 }

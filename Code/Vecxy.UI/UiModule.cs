@@ -194,6 +194,7 @@ public sealed class UiModule :
         _settings = _configs.LoadConfig<UiConfig>("Configs/UI.yaml");
         _overlays.RegisterGameOverlay(RenderOverlay);
         _worldStage?.RegisterWorld(RenderWorld);
+        _worldStage?.RegisterWorld(RenderWorld, afterPostProcessing: true);
         _window.KeyChanged += OnKeyChanged;
         _textInput.TextInput += OnTextInput;
         _textInput.CompositionCommitted += OnTextInput;
@@ -790,6 +791,7 @@ public sealed class UiModule :
             return;
         _overlays.UnregisterGameOverlay(RenderOverlay);
         _worldStage?.UnregisterWorld(RenderWorld);
+        _worldStage?.UnregisterWorld(RenderWorld, afterPostProcessing: true);
         _inputCapture.SuppressMouse = _inputCapture.SuppressMouseButtons = _inputCapture.SuppressMouseMotion = false;
         _inputCapture.SuppressedKey = EKeyboardKey.Undefined;
         _window.KeyChanged -= OnKeyChanged;

@@ -35,10 +35,17 @@ public sealed class ShaderCompiler(GraphicsDevice device)
     {
         ArgumentNullException.ThrowIfNull(asset);
 
-        var program = BuildProgram(
-            name,
-            asset.Vertex.Content,
-            asset.Fragment.Content);
+        var fragment = asset.Fragment.Content;
+        if (name == "Shaders/Lit.glsl" && Environment.GetEnvironmentVariable("VECXY_POINT_SHADOW_REFERENCE") != "1")
+        {
+            var versionEnd = fragment.IndexOf('\n', fragment.IndexOf("#version", StringComparison.Ordinal));
+            if (versionEnd >= 0)
+            {
+                var feature = device.CubeMapArrays ? "#extension GL_ARB_texture_cube_map_array : require\n#define VECXY_POINT_CUBE_ARRAY 1\n" : "";
+                fragment = fragment.Insert(versionEnd + 1, feature + "#define VECXY_NATIVE_POINT_SHADOWS 1\n");
+            }
+        }
+        var program = BuildProgram(name, asset.Vertex.Content, fragment);
 
         return new Shader(device, program, name);
     }

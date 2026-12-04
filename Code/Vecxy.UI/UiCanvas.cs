@@ -26,6 +26,8 @@ public sealed class UiCanvas(IUiManager ui, IAssetsManager? assets = null) : ACo
             public bool Interactive { get; set; } = true;
             [Authoring("Double sided", Order = 4)]
             public bool DoubleSided { get; set; }
+            [Authoring("Ignore post processing", Order = 9, Description = "Render this world canvas after camera effects while retaining scene depth testing.")]
+            public bool IgnorePostProcessing { get; set; }
             [Authoring("Pointer mode", Order = 5)]
             public EUiWorldInputMode InputMode { get; set; } = EUiWorldInputMode.Mouse;
             [Authoring("Activation key", Order = 6, Description = "Press this key or the primary mouse button to activate the pointed UI element.")]
@@ -45,6 +47,7 @@ public sealed class UiCanvas(IUiManager ui, IAssetsManager? assets = null) : ACo
             if (!float.IsFinite(options.PixelsPerMeter) || options.PixelsPerMeter <= 0) throw new ArgumentOutOfRangeException(nameof(options.PixelsPerMeter));
             target.RenderMode = options.RenderMode; target.PixelsPerMeter = options.PixelsPerMeter;
             target.Interactive = options.Interactive; target.DoubleSided = options.DoubleSided;
+            target.IgnorePostProcessing = options.IgnorePostProcessing;
             target.InputMode = options.InputMode; target.ActivationKey = options.ActivationKey;
             target.CursorImage = options.CursorImage; target.CursorSize = options.CursorSize;
             target.Load(options.Document);
@@ -75,6 +78,8 @@ public sealed class UiCanvas(IUiManager ui, IAssetsManager? assets = null) : ACo
         set { _interactive = value; if (!value) ReleaseFocus(); }
     }
     public bool DoubleSided { get; set; }
+    /// <summary>Render this canvas after camera effects, with normal scene occlusion.</summary>
+    public bool IgnorePostProcessing { get; set; }
 
     public EUiWorldInputMode InputMode { get; set; }
     public EKeyboardKey ActivationKey { get; set; } = EKeyboardKey.E;

@@ -22,6 +22,7 @@ void main()
 in vec3 vDirection;
 
 uniform samplerCube uSkybox;
+uniform int uLinearOutput;
 uniform vec3 uSkyboxTint;
 uniform float uSkyboxExposure;
 uniform mat4 uSkyboxRotation;
@@ -33,7 +34,7 @@ void main()
     vec3 direction =
         normalize((uSkyboxRotation * vec4(vDirection, 0.0)).xyz);
     vec3 color =
-        texture(uSkybox, direction).rgb *
+        (uLinearOutput != 0 ? pow(texture(uSkybox, direction).rgb, vec3(2.2)) : texture(uSkybox, direction).rgb) *
         uSkyboxTint *
         uSkyboxExposure;
     oColor = vec4(color, 1.0);

@@ -78,7 +78,7 @@ public readonly record struct CameraRay(
     Vector3 Direction,
     float MaxDistance);
 
-public sealed class RenderingModule(
+public sealed partial class RenderingModule(
     IAssetsManager assets,
     IWindow window,
     GraphicsDevice device,
@@ -172,6 +172,7 @@ public sealed class RenderingModule(
 
     private readonly List<Action<RenderOverlayContext>> _gameOverlayCallbacks = [];
     private readonly List<Action<RenderWorldContext>> _worldCallbacks = [];
+    private readonly List<Action<RenderWorldContext>> _afterPostWorldCallbacks = [];
     private readonly List<Action> _overlayCallbacks = [];
     private readonly List<GameView> _views = [];
     private readonly HashSet<IRenderTarget> _presentedTargets = [];
@@ -194,6 +195,8 @@ public sealed class RenderingModule(
     private SkyboxRuntime? _skybox;
     private bool _skyboxUnavailable;
     private float _time;
+    private RenderProfiler? _profiler;
+    public float? FixedRenderTime { get; set; }
     private int _sceneViewportWidth;
     private int _sceneViewportHeight;
     private Rect? _sceneViewportScreenRect;
@@ -215,12 +218,13 @@ public sealed class RenderingModule(
 
     public void OnInitialize()
     {
+        if (Environment.GetEnvironmentVariable("VECXY_RENDER_PROFILE") == "1") _profiler = new RenderProfiler(device);
         _litShader = assets.Load<ShaderAsset>("Shaders/Lit.glsl");
         _spriteShader = assets.Load<ShaderAsset>("Shaders/Sprite.glsl");
         _copyPostShader = assets.Load<ShaderAsset>("Shaders/PostProcessing/Copy.glsl");
-        _sceneTarget = new SceneRenderTarget(device, sampleDepth: true);
-        _postProcessTargetA = new SceneRenderTarget(device);
-        _postProcessTargetB = new SceneRenderTarget(device);
+        _sceneTarget = new SceneRenderTarget(device, sampleDepth: true, hdr: true);
+        _postProcessTargetA = new SceneRenderTarget(device, hdr: true);
+        _postProcessTargetB = new SceneRenderTarget(device, hdr: true);
         _fullscreenQuad = CreateQuad();
         device.GL.Enable(EnableCap.DepthTest);
         device.GL.DepthFunc(DepthFunction.Less);
@@ -237,7 +241,7 @@ public sealed class RenderingModule(
         statistics.BeginFrame(
             deltaTime,
             activeViews);
-        _time += deltaTime;
+        _time = FixedRenderTime ?? (_time + deltaTime);
     }
 
     public void OnRender()
@@ -260,7 +264,7 @@ public sealed class RenderingModule(
             ? _sceneViewportHeight
             : backbuffer.Height;
 
-        _sceneTarget ??= new SceneRenderTarget(device, sampleDepth: true);
+        _sceneTarget ??= new SceneRenderTarget(device, sampleDepth: true, hdr: true);
         _sceneTarget.EnsureSize(gameOutputWidth, gameOutputHeight);
         _presentedSceneTarget = null;
 
@@ -317,6 +321,7 @@ public sealed class RenderingModule(
 
         foreach (var target in presentedTargets)
             target.Present();
+        _profiler?.Frame();
     }
 
     public GameView CreateGameView(
@@ -325,7 +330,7 @@ public sealed class RenderingModule(
         var usesGameOutputTarget = target is null;
         if (usesGameOutputTarget)
         {
-            _sceneTarget ??= new SceneRenderTarget(device, sampleDepth: true);
+            _sceneTarget ??= new SceneRenderTarget(device, sampleDepth: true, hdr: true);
             _sceneTarget.EnsureSize(
                 Math.Max(1, backbuffer.Width),
                 Math.Max(1, backbuffer.Height));
@@ -453,17 +458,20 @@ public sealed class RenderingModule(
         return new Vector3(world.X, world.Y, world.Z) / world.W;
     }
 
-    public void RegisterWorld(Action<RenderWorldContext> draw)
+    public void RegisterWorld(Action<RenderWorldContext> draw, bool afterPostProcessing = false)
     {
         ArgumentNullException.ThrowIfNull(draw);
-        if (!_worldCallbacks.Contains(draw)) _worldCallbacks.Add(draw);
+        var callbacks = afterPostProcessing ? _afterPostWorldCallbacks : _worldCallbacks;
+        if (!callbacks.Contains(draw)) callbacks.Add(draw);
     }
 
-    public void UnregisterWorld(Action<RenderWorldContext> draw) => _worldCallbacks.Remove(draw);
+    public void UnregisterWorld(Action<RenderWorldContext> draw, bool afterPostProcessing = false)
+        => (afterPostProcessing ? _afterPostWorldCallbacks : _worldCallbacks).Remove(draw);
 
     private void DrawWorld(RenderWorldContext context)
     {
-        foreach (var draw in _worldCallbacks) draw(context);
+        var callbacks = context.AfterPostProcessing ? _afterPostWorldCallbacks : _worldCallbacks;
+        foreach (var draw in callbacks) draw(context);
     }
 
     public void RegisterOverlay(Action draw)
@@ -1034,40 +1042,8 @@ public sealed class RenderingModule(
                 ? _sceneViewportHeight
                 : backbuffer.Height;
 
-        _sceneTarget ??= new SceneRenderTarget(device, sampleDepth: true);
-        _sceneTarget.EnsureSize(renderWidth, renderHeight);
-        _sceneTarget.Bind(device);
-        device.GL.Enable(EnableCap.DepthTest);
-        device.GL.DepthMask(true);
-        device.GL.ClearColor(
-            camera.ClearColor.X,
-            camera.ClearColor.Y,
-            camera.ClearColor.Z,
-            camera.ClearColor.W);
-        device.GL.Clear(
-            ClearBufferMask.ColorBufferBit |
-            ClearBufferMask.DepthBufferBit);
-
-        DrawSkybox(camera, scene.Lighting.Skybox);
-
-        var aspectRatio =
-            Math.Max(1, renderWidth) /
-            (float)Math.Max(1, renderHeight);
-        var viewProjection =
-            camera.ViewMatrix *
-            camera.GetProjectionMatrix(aspectRatio);
-        var lighting = CollectLighting(scene);
-
-        DrawSprites(scene, viewProjection);
-
-        DrawMeshRenderers(scene, camera, viewProjection, lighting, _sceneTarget);
-        DrawWorld(new RenderWorldContext(scene, camera, viewProjection, renderWidth, renderHeight));
-        DrawViewModels(camera, viewProjection, lighting, _sceneTarget);
-
-        PresentScene(
-            camera,
-            renderWidth,
-            renderHeight,
+        RenderSceneCamera(scene, camera, renderWidth, renderHeight);
+        PresentScene(scene, camera, renderWidth, renderHeight,
             _sceneViewportWidth > 0 && _sceneViewportHeight > 0);
 
         return true;
@@ -1075,6 +1051,11 @@ public sealed class RenderingModule(
 
     private void RenderOffscreenCameras(ISet<IRenderTarget> presentedTargets)
     {
+        foreach (var removed in _cameraBuffers.Keys.Where(camera => camera.IsDestroyed).ToArray())
+        {
+            DisposeCameraBuffers(_cameraBuffers[removed]);
+            _cameraBuffers.Remove(removed);
+        }
         var scene = scenes.ActiveScene;
         if (scene is null)
             return;
@@ -1091,12 +1072,32 @@ public sealed class RenderingModule(
         }
     }
 
-    private void RenderCameraToTarget(
-        SceneInstance scene,
-        Camera camera,
-        SceneRenderTarget target)
+    private void RenderCameraToTarget(SceneInstance scene, Camera camera, SceneRenderTarget target)
     {
-        target.Bind(device);
+        var presented = _presentedSceneTarget;
+        var previous = CaptureCameraBuffers();
+        RestoreCameraBuffers(_cameraBuffers.GetValueOrDefault(camera));
+        try
+        {
+            RenderSceneCamera(scene, camera, target.Width, target.Height);
+            PresentScene(scene, camera, target.Width, target.Height, false, target);
+            _sceneTarget!.CopyDepthTo(target);
+        }
+        finally
+        {
+            _cameraBuffers[camera] = CaptureCameraBuffers();
+            RestoreCameraBuffers(previous);
+            _presentedSceneTarget = presented;
+        }
+    }
+
+    private void RenderSceneCamera(SceneInstance scene, Camera camera, int renderWidth, int renderHeight)
+    {
+        _sceneTarget ??= new SceneRenderTarget(device, sampleDepth: true, hdr: true);
+        _postProcessTargetA ??= new SceneRenderTarget(device, hdr: true);
+        _postProcessTargetB ??= new SceneRenderTarget(device, hdr: true);
+        _sceneTarget.EnsureSize(renderWidth, renderHeight);
+        _sceneTarget.Bind(device);
         device.GL.Enable(EnableCap.DepthTest);
         device.GL.DepthMask(true);
         device.GL.ClearColor(
@@ -1108,17 +1109,25 @@ public sealed class RenderingModule(
             ClearBufferMask.ColorBufferBit |
             ClearBufferMask.DepthBufferBit);
 
-        var aspectRatio = Math.Max(1, target.Width) /
-                          (float)Math.Max(1, target.Height);
-        var viewProjection = camera.ViewMatrix *
-                             camera.GetProjectionMatrix(aspectRatio);
+        _linearRendering = camera.RenderQuality.Hdr;
+        DrawSkybox(camera, scene.Lighting.Skybox);
+
+        var aspectRatio =
+            Math.Max(1, renderWidth) /
+            (float)Math.Max(1, renderHeight);
+        var viewProjection =
+            camera.ViewMatrix *
+            camera.GetProjectionMatrix(aspectRatio);
         var lighting = CollectLighting(scene);
 
+        PrepareLightingBuffers(scene, camera, viewProjection, lighting, _sceneTarget);
         DrawSprites(scene, viewProjection);
 
-        DrawMeshRenderers(scene, camera, viewProjection, lighting, target);
-        DrawWorld(new RenderWorldContext(scene, camera, viewProjection, target.Width, target.Height));
-        DrawViewModels(camera, viewProjection, lighting, target);
+        _profiler?.Begin("World", statistics.DrawCalls);
+        DrawMeshRenderers(scene, camera, viewProjection, lighting, _sceneTarget);
+        _profiler?.End(statistics.DrawCalls);
+        DrawWorld(new RenderWorldContext(scene, camera, viewProjection, renderWidth, renderHeight));
+        DrawViewModels(camera, viewProjection, lighting, _sceneTarget);
     }
 
     private void DrawSkybox(
@@ -1160,6 +1169,7 @@ public sealed class RenderingModule(
         shader.Bind();
         cubemap.Bind(0);
         shader.Set("uSkybox", 0);
+        shader.Set("uLinearOutput", _linearRendering ? 1 : 0);
         shader.Set("uSkyboxRotation", CreateSkyboxRotation(settings.Rotation));
         shader.Set("uViewProjection", viewProjection);
         shader.Set("uSkyboxTint", settings.Tint);
@@ -1198,126 +1208,55 @@ public sealed class RenderingModule(
     }
 
     private void PresentScene(
+        SceneInstance scene,
         Camera camera,
         int renderWidth,
         int renderHeight,
-        bool renderToSceneViewport)
+        bool renderToSceneViewport,
+        SceneRenderTarget? destination = null)
     {
-        if (_sceneTarget is null ||
-            _postProcessTargetA is null ||
-            _postProcessTargetB is null ||
-            _fullscreenQuad is null)
-        {
+        if (_sceneTarget is null || _postProcessTargetA is null ||
+            _postProcessTargetB is null || _fullscreenQuad is null)
             return;
-        }
 
         var effects = GetActivePostProcessEffects(camera);
         _presentedSceneTarget = null;
-
-        if (renderToSceneViewport)
-        {
-            if (effects.Length == 0)
-            {
-                _presentedSceneTarget = _sceneTarget;
-                return;
-            }
-
-            _postProcessTargetA.EnsureSize(renderWidth, renderHeight);
-            _postProcessTargetB.EnsureSize(renderWidth, renderHeight);
-
-            SceneRenderTarget input = _sceneTarget;
-            SceneRenderTarget output = _postProcessTargetA;
-
-            for (var index = 0; index < effects.Length; index++)
-            {
-                var effect = effects[index];
-                var shader = shaders.Get(effect.GetShaderAsset(assets));
-                var isLast = index == effects.Length - 1;
-
-                DrawPostProcessPass(
-                    shader,
-                    input,
-                    output,
-                    camera,
-                    effect,
-                    new Vector2(renderWidth, renderHeight));
-
-                if (isLast)
-                {
-                    _presentedSceneTarget = output;
-                    break;
-                }
-
-                if (ReferenceEquals(output, _postProcessTargetA))
-                {
-                    input = _postProcessTargetA;
-                    output = _postProcessTargetB;
-                }
-                else
-                {
-                    input = _postProcessTargetB;
-                    output = _postProcessTargetA;
-                }
-            }
-
-            return;
-        }
-
-        if (effects.Length == 0)
-        {
-            DrawPostProcessPass(
-                ResolveCopyPostProcessShader(),
-                _sceneTarget,
-                backbuffer,
-                camera,
-                null,
-                new Vector2(renderWidth, renderHeight));
-            return;
-        }
-
+        SceneRenderTarget result = _sceneTarget;
         _postProcessTargetA.EnsureSize(renderWidth, renderHeight);
         _postProcessTargetB.EnsureSize(renderWidth, renderHeight);
-
-        SceneRenderTarget backbufferInput = _sceneTarget;
-        SceneRenderTarget backbufferOutput = _postProcessTargetA;
-
-        for (var index = 0; index < effects.Length; index++)
+        _profiler?.Begin("Post", statistics.DrawCalls);
+        ResolveHdr(camera, result, _postProcessTargetA);
+        result = _postProcessTargetA;
+        if (effects.Length > 0)
         {
-            var effect = effects[index];
-            var shader = shaders.Get(effect.GetShaderAsset(assets));
-            var isLast = index == effects.Length - 1;
-
-            if (isLast)
+            foreach (var effect in effects)
             {
-                DrawPostProcessPass(
-                    shader,
-                    backbufferInput,
-                    backbuffer,
-                    camera,
-                    effect,
-                    new Vector2(renderWidth, renderHeight));
-                break;
-            }
-
-            DrawPostProcessPass(
-                shader,
-                backbufferInput,
-                backbufferOutput,
-                camera,
-                effect,
-                new Vector2(renderWidth, renderHeight));
-
-            if (ReferenceEquals(backbufferOutput, _postProcessTargetA))
-            {
-                backbufferInput = _postProcessTargetA;
-                backbufferOutput = _postProcessTargetB;
-            }
-            else
-            {
-                backbufferInput = _postProcessTargetB;
-                backbufferOutput = _postProcessTargetA;
+                var output = ReferenceEquals(result, _postProcessTargetA)
+                    ? _postProcessTargetB : _postProcessTargetA;
+                DrawPostProcessPass(shaders.Get(effect.GetShaderAsset(assets)), result, output,
+                    camera, effect, new Vector2(renderWidth, renderHeight));
+                result = output;
             }
         }
+
+        _profiler?.End(statistics.DrawCalls);
+        if (_afterPostWorldCallbacks.Count > 0)
+        {
+            // Post effects only write color. Use the original scene depth so a
+            // sharp world canvas still stays behind walls and other geometry.
+            if (!ReferenceEquals(result, _sceneTarget)) _sceneTarget.CopyDepthTo(result);
+            result.Bind(device);
+            var aspect = Math.Max(1, renderWidth) / (float)Math.Max(1, renderHeight);
+            var viewProjection = camera.ViewMatrix * camera.GetProjectionMatrix(aspect);
+            DrawWorld(new RenderWorldContext(scene, camera, viewProjection,
+                renderWidth, renderHeight, AfterPostProcessing: true));
+        }
+
+        if (renderToSceneViewport)
+            _presentedSceneTarget = result;
+        else
+            DrawPostProcessPass(ResolveCopyPostProcessShader(), result, destination ?? (IRenderTarget)backbuffer,
+                camera, null, new Vector2(renderWidth, renderHeight));
     }
 
     private Shader ResolveCopyPostProcessShader()
@@ -1378,7 +1317,8 @@ public sealed class RenderingModule(
         if (!camera.UsePostProcessing)
             return [];
 
-        var postProcessing = FindActivePostProcessing();
+        var postProcessing = camera.SceneObject?.GetComponent<PostProcessing>() is { IsActive: true } own
+            ? own : FindActivePostProcessing();
         if (postProcessing is null)
             return [];
 
@@ -1403,6 +1343,11 @@ public sealed class RenderingModule(
             var shader = materials.Bind(renderer.Material, face?.ResolveAtlas(device), face?.Sampler ?? default);
 
             ApplyLighting(shader, camera, lighting);
+            if (renderer.Material.Surface == EMaterialSurface.Transparent)
+            {
+                shader.Set("uSsaoEnabled", 0);
+                shader.Set("uDepthCullEnabled", 0);
+            }
             DrawMeshGeometry(renderer, shader, modelTransform, viewProjection);
         }
         catch (Exception exception)
@@ -1488,6 +1433,7 @@ public sealed class RenderingModule(
                 shader.Bind();
                 textures.Get(renderer.TextureReference).Bind(0, renderer.Sampler);
                 shader.Set("uTexture", 0);
+                shader.Set("uLinearOutput", _linearRendering ? 1 : 0);
                 shader.Set("uColor", renderer.Color);
                 shader.Set("uAlphaCutoff", renderer.AlphaCutoff);
                 shader.Set("uFlipX", renderer.FlipX ? 1 : 0);
@@ -1579,6 +1525,7 @@ public sealed class RenderingModule(
             return;
 
         // Keep the scene depth texture intact for post-processing.
+        _drawingViewModel = true;
         target.BindViewModelDepth();
         var gl = device.GL;
         gl.Enable(EnableCap.DepthTest);
@@ -1595,7 +1542,15 @@ public sealed class RenderingModule(
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             target.RestoreSceneDepth();
+            _drawingViewModel = false;
         }
+    }
+
+    private static bool VisibleForCamera(MeshRenderer renderer, Matrix4x4 viewProjection)
+    {
+        // Custom vertex shaders may displace geometry outside the mesh bounds.
+        if (renderer.Material.ShaderSource.Metadata.Path != "Shaders/Lit.glsl") return true;
+        return IntersectsLightFrustum(renderer, renderer.Transform.WorldMatrix, viewProjection);
     }
 
     private void DrawOpaqueMeshes(List<MeshRenderer> renderers, Camera camera, Matrix4x4 viewProjection, SceneLighting lighting)
@@ -1603,7 +1558,7 @@ public sealed class RenderingModule(
         renderers.Sort(static (left, right) =>
             GetEffectiveRenderPhase(left).CompareTo(GetEffectiveRenderPhase(right)));
         foreach (var renderer in renderers)
-            if (GetEffectiveRenderPhase(renderer) != ERenderPhase.Transparent)
+            if (GetEffectiveRenderPhase(renderer) != ERenderPhase.Transparent && VisibleForCamera(renderer, viewProjection))
                 Draw(renderer, camera, viewProjection, lighting);
     }
 
@@ -1616,7 +1571,7 @@ public sealed class RenderingModule(
                 .CompareTo(Vector3.DistanceSquared(left.Transform.WorldPosition, cameraPosition)));
         foreach (var renderer in renderers)
         {
-            if (GetEffectiveRenderPhase(renderer) != ERenderPhase.Transparent)
+            if (GetEffectiveRenderPhase(renderer) != ERenderPhase.Transparent || !VisibleForCamera(renderer, viewProjection))
                 continue;
             Draw(renderer, camera, viewProjection, lighting);
         }
@@ -1827,11 +1782,13 @@ public sealed class RenderingModule(
             fog.VolumetricStrength);
     }
 
-    private static void ApplyLighting(
+    private void ApplyLighting(
         Shader shader,
         Camera camera,
         SceneLighting lighting)
     {
+        ApplyLightingBuffers(shader, camera);
+        if (ReferenceEquals(shader.LightingContext, _lightingContext)) return;
         var global = lighting.Global;
         var ambientSky = global.AmbientSkyColor * global.AmbientIntensity;
         var ambientGround = global.AmbientGroundColor * global.AmbientIntensity;
@@ -1936,6 +1893,7 @@ public sealed class RenderingModule(
                 $"uSpotLights[{index}].outerConeCos",
                 light.OuterConeCos);
         }
+        shader.LightingContext = _lightingContext;
     }
 
     private Camera? FindActiveCamera()
@@ -2012,9 +1970,12 @@ public sealed class RenderingModule(
         _views.Clear();
         _gameOverlayCallbacks.Clear();
         _worldCallbacks.Clear();
+        _afterPostWorldCallbacks.Clear();
         _overlayCallbacks.Clear();
         assets.UnregisterImporter<Model>();
         assets.UnregisterImporter<Material>();
+        _profiler?.Dispose();
+        DisposeLightingBuffers();
         _litShader?.Dispose();
         _litShader = null;
         _spriteShader?.Dispose();
