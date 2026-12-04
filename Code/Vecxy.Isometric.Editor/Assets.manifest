@@ -221,7 +221,7 @@
       "path": "Shaders/Lit.glsl",
       "type": "Shader",
       "name": "Lit",
-      "hash": "c5d984cd8e467b7fdd8242dc299001dacf01515261af6368696fbab669898b64",
+      "hash": "a56a39cdab88cd515e6a005cf200cd3540fc65350c68c90851bab5ae9fbfcf23",
       "dependencies": [],
       "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
     },

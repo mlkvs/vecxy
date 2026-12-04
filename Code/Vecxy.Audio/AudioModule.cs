@@ -27,6 +27,8 @@ public interface IAudioManager
     void PrepareStream(SoundHandle asset);
     /// <summary>Starts an independent spatial stream. Dispose its handle to stop it early.</summary>
     IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null);
+    /// <summary>Independent non-spatial stream, owned by its handle rather than an asset path.</summary>
+    IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f);
     void SetListener(Vector3 position, Vector3 forward, Vector3 up);
     void Stop(string assetPath, bool loop = false);
     void Stop(SoundHandle asset, bool loop = false);
@@ -49,7 +51,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
     }
 
 #if ANDROID
-    private sealed class AndroidPlayback(global::Android.Media.MediaPlayer player, SpatialSound source, AudioRange? range)
+    private sealed class AndroidPlayback(global::Android.Media.MediaPlayer player, SpatialSound source, AudioRange? range, bool spatial = true)
         : IAudioPlayback
     {
         private global::Android.Media.Audiofx.Equalizer? _equalizer;
@@ -91,7 +93,8 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
 
         public void ApplyMix(Vector3 listenerPosition, Vector3 listenerRight)
         {
-            ApplyAndroidSpatialMix(player, source with { Volume = _volume }, listenerPosition, listenerRight);
+            if (spatial) ApplyAndroidSpatialMix(player, source with { Volume = _volume }, listenerPosition, listenerRight);
+            else player.SetVolume(_volume, _volume);
             if (_equalizer is not { } eq || MathF.Abs(_filterHz - _appliedFilterHz) < 20f)
                 return;
 
@@ -300,6 +303,35 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
 
     public IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null)
         => PlaySpatial(asset, source, loop, tracked: true, range);
+
+    public IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_initialized) throw new InvalidOperationException("AudioModule is not initialized.");
+        var path = ResolveAssetPath(asset);
+        volume = Math.Clamp(volume, 0, 1);
+#if ANDROID
+        // A non-spatial UI stream stays centred as the listener moves.
+        var player = new AndroidPlayback(CreateAndroidPlayer(path, loop), new SpatialSound(Vector3.Zero, Volume: volume), null, spatial: false);
+        player.Start(Vector3.Zero, Vector3.UnitX);
+        _androidPlaybacks.Add(player);
+        return player;
+#else
+        if (_system is null) return null;
+        Check(_system.Value.createStream(path, FMOD.MODE._2D | (loop ? FMOD.MODE.LOOP_NORMAL : FMOD.MODE.LOOP_OFF), out var sound));
+        var channel = default(FMOD.Channel);
+        try
+        {
+            Check(_system.Value.playSound(sound, new FMOD.ChannelGroup(), true, out channel));
+            Check(channel.setVolume(volume));
+            Check(channel.setPaused(false));
+        }
+        catch { if (channel.hasHandle()) channel.stop(); sound.release(); throw; }
+        var playback = new Playback(path, loop, channel, sound);
+        _playbacks.Add(playback);
+        return playback;
+#endif
+    }
 
     private IAudioPlayback? PlaySpatial(SoundHandle asset, SpatialSound source, bool loop, bool tracked, AudioRange? range)
     {
