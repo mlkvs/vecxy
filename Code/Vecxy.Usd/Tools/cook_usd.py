@@ -181,16 +181,18 @@ class Cooker:
                 # (or our .5 default) would incorrectly tint every textured surface.
                 texture = self.texture(texture_shader)
                 if (alpha_source and alpha_source[0].GetPrim() == connected.GetPrim()
-                        and alpha_source[1] == 'a' and channel == 'rgb'
-                        and texture in self.binary_alpha_textures):
-                    descriptor['alphaMode'] = 'MASK'
-                    descriptor['alphaCutoff'] = 0.5
+                        and alpha_source[1] == 'a' and channel == 'rgb'):
+                    if texture in self.binary_alpha_textures:
+                        descriptor['alphaMode'] = 'MASK'
+                        descriptor['alphaCutoff'] = 0.5
+                    else:
+                        descriptor['alphaMode'] = 'BLEND'
                     opacity = 1.0
                     alpha_source = None
                 descriptor['pbrMetallicRoughness']['baseColorFactor'] = [1, 1, 1, opacity]
                 descriptor['pbrMetallicRoughness']['baseColorTexture'] = {'index': texture}
             if alpha_source:
-                raise ValueError(f'{shader.GetPath()}: connected opacity requires a binary alpha channel in the base-color texture')
+                raise ValueError(f'{shader.GetPath()}: connected opacity must use the alpha channel of the base-color texture')
             # Scalar texture networks cannot be represented faithfully yet; never silently drop them.
             for name in ('metallic', 'roughness', 'normal', 'emissiveColor'):
                 item = shader.GetInput(name)

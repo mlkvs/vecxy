@@ -140,7 +140,17 @@ class UsdCookTests(unittest.TestCase):
         self.assertEqual(gltf['materials'][0]['alphaCutoff'],.5)
         mask.putpixel((1,0),(80,160,240,64))
         mask.save(self.root/'albedo.png')
-        with self.assertRaisesRegex(ValueError,'binary alpha channel'):self.cook()
+        self.cook()
+        data=(self.root/'Compiled/scene.glb').read_bytes()
+        length=struct.unpack_from('<I',data,12)[0];gltf=json.loads(data[20:20+length])
+        self.assertEqual(gltf['materials'][0]['alphaMode'],'BLEND')
+        self.assertNotIn('alphaCutoff',gltf['materials'][0])
+        self.assertEqual(gltf['materials'][0]['pbrMetallicRoughness']['baseColorFactor'],[1,1,1,1])
+        # Unrelated opacity textures still cannot silently replace base-color alpha.
+        other=UsdShade.Shader.Define(asset,'/Asset/Material/OtherAlpha')
+        other.CreateIdAttr('UsdUVTexture');other.CreateOutput('a',Sdf.ValueTypeNames.Float)
+        opacity.ConnectToSource(other.ConnectableAPI(),'a');asset.GetRootLayer().Save()
+        with self.assertRaisesRegex(ValueError,'alpha channel of the base-color'):self.cook()
     def test_unresolved_reference_rejected(self):
         self.asset.unlink()
         with self.assertRaisesRegex(ValueError,'Unresolved USD dependencies'):self.cook()
