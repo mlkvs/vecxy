@@ -28,4 +28,7 @@ public interface IPhysicsSystem
         SceneObject? ignoreSceneObject,
         Predicate<Collider>? filter,
         out PhysicsRaycastHit hit);
+    /// <summary>Sweeps a sphere along a normalized direction; Distance is travel of its center.</summary>
+    bool SphereCast(Vector3 origin, float radius, Vector3 direction, float maxDistance,
+        SceneObject? ignoreSceneObject, Predicate<Collider>? filter, out PhysicsRaycastHit hit);
 }

@@ -131,6 +131,16 @@ public sealed class PhysicsModule(
                    out hit);
     }
 
+    public bool SphereCast(Vector3 origin, float radius, Vector3 direction, float maxDistance,
+        SceneObject? ignoreSceneObject, Predicate<Collider>? filter, out PhysicsRaycastHit hit)
+    {
+        if (!float.IsFinite(radius) || radius <= 0) throw new ArgumentOutOfRangeException(nameof(radius));
+        hit = default;
+        var scene = ignoreSceneObject?.SceneInstance ?? scenes.ActiveScene;
+        return scene is not null && physicsSceneSystem.SphereCast(scene, origin, radius, direction,
+            maxDistance, ignoreSceneObject, filter, out hit);
+    }
+
     public void OnShutdown()
     {
         if (_config is not null)

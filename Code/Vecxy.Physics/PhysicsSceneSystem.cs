@@ -253,6 +253,31 @@ public sealed class PhysicsSceneSystem : ASceneSystem
         return true;
     }
 
+    public bool SphereCast(Scene.SceneInstance sceneInstance, Vector3 origin, float radius,
+        Vector3 direction, float maxDistance, SceneObject? ignoreSceneObject,
+        Predicate<Collider>? filter, out PhysicsRaycastHit hit)
+    {
+        hit = default;
+        if (!TryGetRuntime(sceneInstance, out var runtime) || maxDistance <= 0 ||
+            !float.IsFinite(maxDistance) || direction.LengthSquared() <= float.Epsilon)
+            return false;
+        var normalized = Vector3.Normalize(direction);
+        var found = runtime.World.DynamicTree.SweepCastSphere(radius,
+            PhysicsShapeFactory.ToJVector(origin), PhysicsShapeFactory.ToJVector(normalized), maxDistance,
+            candidate => candidate is RigidBodyShape shape &&
+                runtime.CollidersByShapeId.TryGetValue(shape.ShapeId, out var binding) &&
+                !ReferenceEquals(binding.Body.SceneObject, ignoreSceneObject) &&
+                (filter is null || filter(binding.Collider)),
+            result => result.Lambda >= 0,
+            out var proxy, out _, out var point, out var normal, out var distance);
+        if (!found || proxy is not RigidBodyShape nativeShape) return false;
+        var colliderBinding = runtime.CollidersByShapeId[nativeShape.ShapeId];
+        hit = new PhysicsRaycastHit(colliderBinding.Body.SceneObject, colliderBinding.Collider,
+            colliderBinding.Body.RigidBody, distance > 0 ? PhysicsShapeFactory.ToVector3(point) : origin,
+            PhysicsShapeFactory.ToVector3(normal), distance);
+        return true;
+    }
+
     public void Shutdown()
     {
         foreach (var runtime in _runtimes.Values)
