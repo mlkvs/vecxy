@@ -28,7 +28,7 @@ public interface IAudioManager
     /// <summary>Starts an independent spatial stream. Dispose its handle to stop it early.</summary>
     IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null);
     /// <summary>Independent non-spatial stream, owned by its handle rather than an asset path.</summary>
-    IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f);
+    IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f, AudioRange? range = null);
     void SetListener(Vector3 position, Vector3 forward, Vector3 up);
     void Stop(string assetPath, bool loop = false);
     void Stop(SoundHandle asset, bool loop = false);
@@ -197,6 +197,8 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         }
     }
     private FMOD.System? _system;
+    private nint _capturePathMemory;
+    private bool _offlineCapture;
     private readonly List<Playback> _playbacks = [];
     private readonly Dictionary<(string Path, bool Loop, bool Spatial), FMOD.Sound> _sounds = [];
 #endif
@@ -215,11 +217,25 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         {
             Check(FMOD.Factory.System_Create(out var system));
             Check(system.setSoftwareChannels(64));
-            Check(system.init(128, FMOD.INITFLAGS._3D_RIGHTHANDED | FMOD.INITFLAGS.CHANNEL_LOWPASS, nint.Zero));
+            var flags = FMOD.INITFLAGS._3D_RIGHTHANDED | FMOD.INITFLAGS.CHANNEL_LOWPASS;
+            if (Environment.GetEnvironmentVariable("VECXY_AUDIO_CAPTURE_FILE") is { Length: > 0 } capturePath)
+            {
+                var fps = int.Parse(Environment.GetEnvironmentVariable("VECXY_AUDIO_CAPTURE_FPS") ?? "30", System.Globalization.CultureInfo.InvariantCulture);
+                if (fps < 1 || 48000 % fps != 0) throw new ArgumentOutOfRangeException(nameof(fps), "Capture fps must divide 48000.");
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(capturePath))!);
+                Check(system.setOutput(FMOD.OUTPUTTYPE.WAVWRITER_NRT));
+                Check(system.setSoftwareFormat(48000, FMOD.SPEAKERMODE.STEREO, 0));
+                Check(system.setDSPBufferSize((uint)(48000 / fps), 2));
+                _capturePathMemory = System.Runtime.InteropServices.Marshal.StringToCoTaskMemUTF8(Path.GetFullPath(capturePath));
+                _offlineCapture = true;
+                flags |= FMOD.INITFLAGS.MIX_FROM_UPDATE | FMOD.INITFLAGS.STREAM_FROM_UPDATE;
+            }
+            Check(system.init(128, flags, _capturePathMemory));
             _system = system;
         }
         catch (Exception exception)
         {
+            if (Environment.GetEnvironmentVariable("VECXY_AUDIO_CAPTURE_FILE") is { Length: > 0 }) throw;
             // Audio is optional: an unsupported native ABI must not prevent the game from starting.
             Console.Error.WriteLine($"Vecxy.Audio disabled: {exception.Message}");
             _system = null;
@@ -243,7 +259,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         if (!_initialized || _system is null)
             return;
 
-        Check(_system.Value.update());
+        if (!_offlineCapture) Check(_system.Value.update());
         for (var index = _playbacks.Count - 1; index >= 0; index--)
         {
             var playback = _playbacks[index];
@@ -252,6 +268,15 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
             playback.Dispose();
             _playbacks.RemoveAt(index);
         }
+#endif
+    }
+
+    /// <summary>Mixes one frame with the normal FMOD graph in explicit offline WAV capture mode.</summary>
+    public void RenderOfflineCaptureFrame()
+    {
+#if !ANDROID
+        if (!_offlineCapture || _system is null) throw new InvalidOperationException("Set VECXY_AUDIO_CAPTURE_FILE before engine initialization.");
+        Check(_system.Value.update());
 #endif
     }
 
@@ -304,15 +329,17 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
     public IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null)
         => PlaySpatial(asset, source, loop, tracked: true, range);
 
-    public IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f)
+    public IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f, AudioRange? range = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_initialized) throw new InvalidOperationException("AudioModule is not initialized.");
+        if (range is { } segment && (loop || segment.StartMilliseconds >= segment.EndMilliseconds))
+            throw new ArgumentOutOfRangeException(nameof(range), "Expected a non-empty range for a one-shot stream.");
         var path = ResolveAssetPath(asset);
         volume = Math.Clamp(volume, 0, 1);
 #if ANDROID
         // A non-spatial UI stream stays centred as the listener moves.
-        var player = new AndroidPlayback(CreateAndroidPlayer(path, loop), new SpatialSound(Vector3.Zero, Volume: volume), null, spatial: false);
+        var player = new AndroidPlayback(CreateAndroidPlayer(path, loop), new SpatialSound(Vector3.Zero, Volume: volume), range, spatial: false);
         player.Start(Vector3.Zero, Vector3.UnitX);
         _androidPlaybacks.Add(player);
         return player;
@@ -324,10 +351,11 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         {
             Check(_system.Value.playSound(sound, new FMOD.ChannelGroup(), true, out channel));
             Check(channel.setVolume(volume));
+            if (range is { StartMilliseconds: > 0 } clip) Check(channel.setPosition(clip.StartMilliseconds, FMOD.TIMEUNIT.MS));
             Check(channel.setPaused(false));
         }
         catch { if (channel.hasHandle()) channel.stop(); sound.release(); throw; }
-        var playback = new Playback(path, loop, channel, sound);
+        var playback = new Playback(path, loop, channel, sound, Range: range);
         _playbacks.Add(playback);
         return playback;
 #endif
@@ -533,6 +561,12 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
             _system.Value.release();
             _system = null;
         }
+        if (_capturePathMemory != nint.Zero)
+        {
+            System.Runtime.InteropServices.Marshal.FreeCoTaskMem(_capturePathMemory);
+            _capturePathMemory = nint.Zero;
+        }
+        _offlineCapture = false;
 #endif
         _initialized = false;
     }
@@ -548,6 +582,8 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
     private string ResolveAudioPath(string assetPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assetPath);
+        if (!Path.IsPathRooted(assetPath) && assets.Exists(assetPath))
+            return ResolveAssetPath(new SoundHandle(assets.Find(assetPath)));
         var fullPath = Path.IsPathRooted(assetPath)
             ? Path.GetFullPath(assetPath)
             : Path.GetFullPath(assetPath, assets.AssetsDirectory);
