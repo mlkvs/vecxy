@@ -1125,9 +1125,11 @@ public sealed partial class RenderingModule(
 
         _profiler?.Begin("World", statistics.DrawCalls);
         DrawMeshRenderers(scene, camera, viewProjection, lighting, _sceneTarget);
-        _profiler?.End(statistics.DrawCalls);
         DrawWorld(new RenderWorldContext(scene, camera, viewProjection, renderWidth, renderHeight));
+        DrawWorldSurfaces(scene, camera, viewProjection, lighting, _sceneTarget);
+        _profiler?.End(statistics.DrawCalls);
         DrawViewModels(camera, viewProjection, lighting, _sceneTarget);
+        MaskViewModels(camera, viewProjection, lighting, _sceneTarget);
     }
 
     private void DrawSkybox(
@@ -1309,6 +1311,7 @@ public sealed partial class RenderingModule(
         _fullscreenQuad!.Draw();
         statistics.RecordDraw();
         device.GL.DepthMask(true);
+        if (effect is not null) PreserveWorldSurfaces(input, output);
     }
 
     private APostProcessEffect[] GetActivePostProcessEffects(
@@ -1515,8 +1518,6 @@ public sealed partial class RenderingModule(
             _outlineRenderer ??= new OutlineRenderer(assets, device, shaders, textures, statistics, DrawMeshGeometry);
             _outlineRenderer.Draw(scene, target, quad, viewProjection, _meshRenderers);
         }
-
-        DrawTransparentMeshes(_meshRenderers, camera, viewProjection, lighting);
     }
 
     private void DrawViewModels(Camera camera, Matrix4x4 viewProjection, SceneLighting lighting, SceneRenderTarget target)
@@ -1671,6 +1672,14 @@ public sealed partial class RenderingModule(
 
     private void ApplyMaterialState(Material material)
     {
+        if (_drawingWorldMask)
+        {
+            device.GL.Enable(EnableCap.Blend);
+            device.GL.BlendFunc(BlendingFactor.Zero, material.Surface == EMaterialSurface.Transparent
+                ? BlendingFactor.OneMinusSrcAlpha : BlendingFactor.Zero);
+            device.GL.DepthMask(false);
+            return;
+        }
         switch (material.Surface)
         {
             case EMaterialSurface.Transparent:
@@ -1971,11 +1980,14 @@ public sealed partial class RenderingModule(
         _gameOverlayCallbacks.Clear();
         _worldCallbacks.Clear();
         _afterPostWorldCallbacks.Clear();
+        _worldSurfaceCollectors.Clear();
         _overlayCallbacks.Clear();
         assets.UnregisterImporter<Model>();
         assets.UnregisterImporter<Material>();
         _profiler?.Dispose();
         DisposeLightingBuffers();
+        _worldPostMask?.Dispose(); _worldPostMask = null;
+        _worldPreserveSource?.Dispose(); _worldPreserveSource = null;
         _litShader?.Dispose();
         _litShader = null;
         _spriteShader?.Dispose();

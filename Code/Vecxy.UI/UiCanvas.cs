@@ -26,7 +26,7 @@ public sealed class UiCanvas(IUiManager ui, IAssetsManager? assets = null) : ACo
             public bool Interactive { get; set; } = true;
             [Authoring("Double sided", Order = 4)]
             public bool DoubleSided { get; set; }
-            [Authoring("Ignore post processing", Order = 9, Description = "Render this world canvas after camera effects while retaining scene depth testing.")]
+            [Authoring("Ignore post processing", Order = 9, Description = "Preserve visible canvas pixels through camera effects, with normal world transparency and viewmodel occlusion.")]
             public bool IgnorePostProcessing { get; set; }
             [Authoring("Pointer mode", Order = 5)]
             public EUiWorldInputMode InputMode { get; set; } = EUiWorldInputMode.Mouse;
@@ -78,7 +78,7 @@ public sealed class UiCanvas(IUiManager ui, IAssetsManager? assets = null) : ACo
         set { _interactive = value; if (!value) ReleaseFocus(); }
     }
     public bool DoubleSided { get; set; }
-    /// <summary>Render this canvas after camera effects, with normal scene occlusion.</summary>
+    /// <summary>Preserve visible canvas pixels through camera effects without bypassing world occlusion.</summary>
     public bool IgnorePostProcessing { get; set; }
 
     public EUiWorldInputMode InputMode { get; set; }

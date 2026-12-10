@@ -193,8 +193,7 @@ public sealed class UiModule :
         _assets.RegisterImporter<UiSpriteAtlasAsset>(new UiSpriteAtlasAssetImporter());
         _settings = _configs.LoadConfig<UiConfig>("Configs/UI.yaml");
         _overlays.RegisterGameOverlay(RenderOverlay);
-        _worldStage?.RegisterWorld(RenderWorld);
-        _worldStage?.RegisterWorld(RenderWorld, afterPostProcessing: true);
+        _worldStage?.RegisterWorldSurfaces(CollectWorldSurfaces);
         _window.KeyChanged += OnKeyChanged;
         _textInput.TextInput += OnTextInput;
         _textInput.CompositionCommitted += OnTextInput;
@@ -764,11 +763,24 @@ public sealed class UiModule :
             _dropTarget.IsDropTarget = true;
     }
 
-    private void RenderWorld(RenderWorldContext context)
+    private void CollectWorldSurfaces(RenderWorldContext context, ICollection<WorldRenderSurface> surfaces)
     {
         if (!_initialized || _documents.Count == 0) return;
-        try { _uiRenderer.Draw(_documents, context.Width, context.Height, Settings, context); }
-        catch (Exception exception) { Logger.Error(exception, "Could not render WorldSpace UI."); }
+        foreach (var document in _documents)
+        {
+            if (!document.CanRender || document.RenderMode != EUiRenderMode.WorldSpace ||
+                document.Canvas is not { } canvas || canvas.SceneInstance != context.Scene ||
+                !canvas.TryGetPlane(out var plane)) continue;
+            if (!canvas.DoubleSided && Vector3.Dot(new Vector3(plane.CanvasToWorld.M31, plane.CanvasToWorld.M32,
+                    plane.CanvasToWorld.M33), context.Camera.Transform.WorldPosition - plane.Center) <= 0) continue;
+            var ignorePost = canvas.IgnorePostProcessing;
+            surfaces.Add(new WorldRenderSurface(plane.Center, ignorePost, mask =>
+            {
+                try { _uiRenderer.Draw(_documents, context.Width, context.Height, Settings,
+                    context with { PostProcessMask = mask }, document); }
+                catch (Exception exception) { Logger.Error(exception, "Could not render WorldSpace UI."); }
+            }));
+        }
     }
 
     private void RenderOverlay(RenderOverlayContext context)
@@ -790,8 +802,7 @@ public sealed class UiModule :
         if (!_initialized)
             return;
         _overlays.UnregisterGameOverlay(RenderOverlay);
-        _worldStage?.UnregisterWorld(RenderWorld);
-        _worldStage?.UnregisterWorld(RenderWorld, afterPostProcessing: true);
+        _worldStage?.UnregisterWorldSurfaces(CollectWorldSurfaces);
         _inputCapture.SuppressMouse = _inputCapture.SuppressMouseButtons = _inputCapture.SuppressMouseMotion = false;
         _inputCapture.SuppressedKey = EKeyboardKey.Undefined;
         _window.KeyChanged -= OnKeyChanged;

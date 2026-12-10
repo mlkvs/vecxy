@@ -86,6 +86,22 @@ public sealed class SceneRenderTarget : IRenderTarget, IDisposable
             RenderbufferTarget.Renderbuffer, _viewModelDepth);
     }
 
+    // Borrow depth for an auxiliary color pass. Ownership stays with the scene target.
+    internal void BindDepthFrom(SceneRenderTarget source, bool viewModel = false)
+    {
+        Bind(_device);
+        var gl = _device.GL;
+        if (viewModel)
+            gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment,
+                RenderbufferTarget.Renderbuffer, source._viewModelDepth);
+        else if (source._depthTexture is { } depth)
+            gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment,
+                TextureTarget.Texture2D, depth.Handle, 0);
+        else
+            gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment,
+                RenderbufferTarget.Renderbuffer, source._depthRenderbuffer);
+    }
+
     internal void RestoreSceneDepth()
     {
         var gl = _device.GL;

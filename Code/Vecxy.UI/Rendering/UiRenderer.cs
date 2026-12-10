@@ -127,7 +127,8 @@ internal sealed class UiRenderer : IDisposable
         _worldDocuments.Remove(document);
     }
 
-    public void Draw(IReadOnlyList<UiDocument> documents, int width, int height, UiConfig? settings, RenderWorldContext? world = null)
+    public void Draw(IReadOnlyList<UiDocument> documents, int width, int height, UiConfig? settings,
+        RenderWorldContext? world = null, UiDocument? onlyDocument = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_renderMetricsFrame != _statistics.Frame)
@@ -155,8 +156,8 @@ internal sealed class UiRenderer : IDisposable
             _worldDocuments.Clear();
             foreach (var candidate in documents)
                 if (candidate.RenderMode == EUiRenderMode.WorldSpace && candidate.CanRender &&
-                    candidate.Canvas?.SceneInstance == worldContext.Scene &&
-                    candidate.Canvas.IgnorePostProcessing == worldContext.AfterPostProcessing)
+                    (onlyDocument is null || candidate == onlyDocument) &&
+                    candidate.Canvas?.SceneInstance == worldContext.Scene)
                     _worldDocuments.Add(candidate);
             var cameraPosition = worldContext.Camera.Transform.WorldPosition;
             _worldDocuments.Sort((a,b) =>
@@ -246,7 +247,8 @@ internal sealed class UiRenderer : IDisposable
                 var layerDrawStarted = Stopwatch.GetTimestamp();
                 gl.BindFramebuffer(FramebufferTarget.Framebuffer, (uint)destinationFramebuffer);
                 gl.Viewport(0, 0, (uint)outputWidth, (uint)outputHeight);
-                DrawUploadedGeometry(layer, width, height, transparentTarget: false, worldTransform);
+                DrawUploadedGeometry(layer, width, height, transparentTarget: false, worldTransform,
+                    world?.PostProcessMask == true, document.Canvas?.IgnorePostProcessing == true);
                 layerDrawMilliseconds += Stopwatch.GetElapsedTime(layerDrawStarted).TotalMilliseconds;
             }
             layer.HasContent = layer.IndexCount > 0;
@@ -1629,7 +1631,7 @@ internal sealed class UiRenderer : IDisposable
         LayerCache layer,
         int width,
         int height,
-        bool transparentTarget, Matrix4x4? worldTransform = null)
+        bool transparentTarget, Matrix4x4? worldTransform = null, bool postProcessMask = false, bool preservePostProcessing = false)
     {
         var gl = _device.GL;
         gl.BindVertexArray(layer.VertexArray);
@@ -1647,7 +1649,13 @@ internal sealed class UiRenderer : IDisposable
         gl.Disable(EnableCap.CullFace);
         gl.DepthMask(false);
         gl.Enable(EnableCap.Blend);
-        if (transparentTarget)
+        if (postProcessMask)
+        {
+            gl.ColorMask(false, false, false, true);
+            gl.BlendFuncSeparate(BlendingFactor.Zero, BlendingFactor.OneMinusSrcAlpha,
+                preservePostProcessing ? BlendingFactor.One : BlendingFactor.Zero, BlendingFactor.OneMinusSrcAlpha);
+        }
+        else if (transparentTarget)
         {
             gl.BlendFuncSeparate(
                 BlendingFactor.SrcAlpha,
@@ -1694,6 +1702,7 @@ internal sealed class UiRenderer : IDisposable
         }
 
         gl.Disable(EnableCap.ScissorTest);
+        if (postProcessMask) gl.ColorMask(true, true, true, true);
         gl.Disable(EnableCap.Blend);
         gl.DepthMask(true);
         gl.BindVertexArray(0);

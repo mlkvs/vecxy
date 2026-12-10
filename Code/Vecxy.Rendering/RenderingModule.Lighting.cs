@@ -140,6 +140,7 @@ public sealed partial class RenderingModule
         shader.Set("uTonemapping", (int)camera.RenderQuality.Tonemapping);
         shader.Set("uExposureCompensation", camera.RenderQuality.ExposureCompensation);
         DrawLightingQuad(shader);
+        PreserveWorldSurfaces(input, output);
     }
 
     private void ApplyLightingBuffers(Shader shader, Camera camera)
