@@ -36,6 +36,7 @@ public sealed class Character : AComponent
             public string Name { get; set; } = "Character";
             public string DefaultAnimation { get; set; } = "";
             public List<NodeBinding> Nodes { get; set; } = [];
+            public List<CharacterMaterialAnimation.Binding> MaterialAnimations { get; set; } = [];
         }
 
         public sealed class NodeBinding
@@ -106,6 +107,8 @@ public sealed class Character : AComponent
                 character.Animator = animator;
                 character.Face = face;
                 character._model = model;
+                if (options.MaterialAnimations.Count > 0)
+                    child.AddComponent(new CharacterMaterialAnimation(instance, options.MaterialAnimations));
                 owner.AddComponent(character);
                 child.Enabled = true;
             }

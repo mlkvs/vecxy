@@ -80,6 +80,8 @@ class VECXY_CharacterSettings(bpy.types.PropertyGroup):
     clips: CollectionProperty(type=VECXY_CharacterClip)
     clip_index: IntProperty()
     default_animation: StringProperty(name='Start Animation', description='Name in Game to play when the character spawns')
+    export_path: StringProperty(name='Export File', subtype='FILE_PATH', description='Saved destination for one-click re-export')
+    material_animation: BoolProperty(name='Bake Material Animation', description='Bake driver-controlled UV Mapping nodes into character animations')
 
 
 class VECXY_OT_character_from_selection(bpy.types.Operator):
@@ -287,6 +289,10 @@ def character_check(context, collection):
     if mapping is not None and start and start not in mapping.values():
         raise ValueError(f'Start animation {start!r} must be checked in the clip list')
     warnings = []
+    if collection.vecxy_character.material_animation:
+        from .material_animation import mappings, uv_transform
+        for _, graph, _ in mappings(meshes):
+            uv_transform(graph)
     for obj in [*meshes, *rigs]:
         if any(abs(scale - 1) > .001 for scale in obj.scale):
             warnings.append(f'{obj.name}: object scale differs from 1')
@@ -448,6 +454,10 @@ class VECXY_OT_export_character(bpy.types.Operator, ExportHelper):
         return context.mode == 'OBJECT' and is_character(active_collection(context))
 
     def invoke(self, context, event):
+        saved = active_collection(context).vecxy_character.export_path
+        if saved:
+            self.filepath = bpy.path.abspath(saved)
+            return self.execute(context)
         try:
             root = asset_directory(context)
             collection = active_collection(context)
@@ -497,26 +507,31 @@ class VECXY_OT_export_character(bpy.types.Operator, ExportHelper):
                     if options:
                         face.write_text(json.dumps({'format': 1, 'type': face_sprites.TYPE, 'data': options},
                                                    indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-                    with action_filter(mapping):
+                    from .material_animation import bake_materials
+                    with bake_materials(context, collection, meshes, rigs, mapping) as material_nodes, action_filter(mapping):
                         result = bpy.ops.export_scene.gltf(
                             filepath=str(glb), export_format='GLB', use_selection=True, export_attributes=True,
                             export_animations=collection.vecxy_character.clip_mode != 'NONE',
                             export_skins=True, export_animation_mode='ACTIONS', export_merge_animation='ACTION',
-                            export_anim_single_armature=True, export_def_bones=deform_only, export_extras=bool(bindings),
+                            export_anim_single_armature=True, export_def_bones=deform_only,
+                            export_extras=bool(bindings) or bool(material_nodes),
                             export_morph=False)
                     if 'FINISHED' not in result or not glb.is_file():
                         raise RuntimeError('Blender could not export this character')
                     count, nodes = finish_glb(glb, mapping, require_skin,
                                               {obj.name: binding for obj, binding in bindings.items()}, start)
+                    from .material_animation import finish_materials
+                    materials = finish_materials(glb)
                     descriptor = Path(temporary) / character.name
                     descriptor.write_text(json.dumps({'format': 1, 'type': 'Vecxy.Animations.Character', 'data': {
                         'name': collection.name, 'model': output.relative_to(root).as_posix(),
                         'face': prototype.relative_to(root).as_posix() if options else '',
-                        'defaultAnimation': start, 'nodes': nodes}}, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+                        'defaultAnimation': start, 'nodes': nodes, 'materialAnimations': materials}}, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
                     glb.replace(output)
                     if options:
                         face.replace(prototype)
                     descriptor.replace(character)
+                    collection.vecxy_character.export_path = (bpy.path.relpath(str(output)) if bpy.data.filepath else str(output))
             finally:
                 for obj, marker in markers.items():
                     if marker is missing:
@@ -565,6 +580,8 @@ class VECXY_PT_character(bpy.types.Panel):
         meshes, rigs = character_members(collection)
         layout.label(text=f'{len(meshes)} meshes · {len(rigs)} rigs')
         layout.prop(collection.vecxy_character, 'enabled')
+        layout.prop(collection.vecxy_character, 'export_path')
+        layout.prop(collection.vecxy_character, 'material_animation')
         row = layout.row(align=True)
         row.operator(VECXY_OT_check_character.bl_idname, icon='CHECKMARK')
         row.operator(VECXY_OT_export_character.bl_idname, icon='EXPORT')
