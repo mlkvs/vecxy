@@ -119,6 +119,10 @@ In **N → Vecxy → Character**, **Preview in Engine** exports the selected col
 launches `vecxy run -- --character-preview Characters/Name.character.prototype` asynchronously.
 The host game must handle `--character-preview`; Delicate Wash includes the preview scene.
 Press **~** in the game for clips, pause, speed, time, test cases and locations.
+An independent live log window opens before export, with launch stages, elapsed time,
+export/build/game diagnostics, warning/error highlighting and clipboard/file controls.
+It uses the project's Python with Tkinter (or a live Blender Text Editor fallback).
+Logs stay open on failure; **Launch Log** beside the preview button reopens the current log.
 
 ## Build and run
 
