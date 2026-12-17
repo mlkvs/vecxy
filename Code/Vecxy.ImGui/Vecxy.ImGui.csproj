@@ -4,5 +4,6 @@
     <PackageReference Include="Silk.NET.OpenGL.Extensions.ImGui" Version="2.23.0" />
     <ProjectReference Include="../Vecxy.Input/Vecxy.Input.csproj" />
     <ProjectReference Include="../Vecxy.Rendering/Vecxy.Rendering.csproj" />
+    <ProjectReference Include="../Vecxy.Animations/Vecxy.Animations.csproj" />
   </ItemGroup>
 </Project>

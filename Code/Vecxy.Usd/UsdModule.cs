@@ -147,11 +147,12 @@ public sealed class UsdSceneInstance : AComponent
     public SceneObject RequireRole(string role) => FindRole(role) is { Count: 1 } matches ? matches[0]
         : throw new InvalidDataException($"USD scene requires exactly one '{role}' marker.");
 
-    public void ApplyComponents(IPrototypes prototypes)
+    /// <summary>Apply authored components, optionally filtering type names for environment-only previews.</summary>
+    public void ApplyComponents(IPrototypes prototypes, Func<string, bool>? include = null)
     {
         foreach (var record in _source.Value.Document.Prims)
         {
-            foreach (var component in record.Components.Where(c => c.Enabled))
+            foreach (var component in record.Components.Where(c => c.Enabled && (include?.Invoke(c.Type) ?? true)))
             {
                 ScenePrototypeSystem.ApplyAuthoredComponent(prototypes, _prims[record.Path],
                     component.Type, component.Data.GetRawText());

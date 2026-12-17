@@ -9,6 +9,7 @@ import { dirname, join, resolve, relative, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cachedRunCli } from '../lib/run-cache.js';
 import { canReuseCliRestore } from '../lib/restore-cache.js';
+import { findBlender, updateBlenderAddon } from '../lib/blender-addon.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const DOTNET_VERSION = '10.0.110';
@@ -37,6 +38,8 @@ if (args[0] === 'update') {
   setup(args.slice(1)).then(code => process.exit(code), fail);
 } else if (args[0] === 'sprite-editor') {
   launchSpriteEditor(args.slice(1));
+} else if (args[0] === 'blender') {
+  try { blenderCommand(args.slice(1)); } catch (error) { fail(error); }
 } else if (args[0] === 'assets' && args[1] === 'cubemap') {
   try { convertCubemap(args.slice(2)); } catch (error) { fail(error); }
 } else {
@@ -58,6 +61,7 @@ Usage:
   vecxy engine current [-p|--project <directory>] [-g|--global]
   vecxy engine list
   vecxy sprite-editor [-p|--project <directory>]
+  vecxy blender update [--blender <executable>] [-p|--project <directory>]
   vecxy run [dev|release] [--debug|--wait-for-debugger] [--no-build|--rebuild] [-- <game arguments>]
   vecxy build [dev|release] [-p|--project <path>] -t|--platform <linux|windows|android>
   vecxy generate [-p|--project <path>]
@@ -70,6 +74,20 @@ Environment:
   VECXY_ENGINE_PATH  Existing checkout (overrides the project selection)
   ANDROID_SDK_ROOT   Android SDK location
   JAVA_HOME          JDK location`);
+}
+
+function blenderCommand(options) {
+  const action = options.shift();
+  if (!['update', 'install'].includes(action)) throw new Error('Use vecxy blender update [--blender <executable>].');
+  const executable = takeOption(options, '--blender');
+  const projectPath = takeOption(options, '--project') || process.cwd();
+  if (options.length) throw new Error(`Unknown blender option: ${options[0]}`);
+  const project = findProjectRoot(projectPath);
+  const engine = resolveEngine(project);
+  const result = updateBlenderAddon({ engine, blender: findBlender(executable) });
+  console.log(`Vecxy addon enabled for Blender ${result.version}: ${result.target}`);
+  console.log(`Engine checkout: ${engine} (${engineCommit(engine)})`);
+  console.log('Reopen Blender to load the updated addon.');
 }
 
 function commandExists(command) {

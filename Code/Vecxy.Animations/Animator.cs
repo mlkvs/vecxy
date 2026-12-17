@@ -125,6 +125,19 @@ public sealed class Animator : AComponent
 
     public bool IsInTransition(string layer = "Base") => FindLayer(layer).Transition is not null;
 
+    /// <summary>Seek the current state without firing state-entry events. Useful for paused previews.</summary>
+    public void Seek(float normalizedTime, string layer = "Base")
+    {
+        ValidateNormalizedTime(normalizedTime);
+        var runtime = FindLayer(layer);
+        runtime.Time = normalizedTime * runtime.Current.Motion.Duration;
+        runtime.Transition = null;
+        runtime.TransitionTime = runtime.DestinationTime = 0;
+        _hasPreviousRootPose = false;
+        _pendingRootMotion = RootMotionDelta.Identity;
+        Evaluate(0);
+    }
+
     public void SetLayerWeight(string layer, float weight)
     {
         if (!float.IsFinite(weight) || weight is < 0.0f or > 1.0f)

@@ -98,6 +98,28 @@ On Linux, a writable npm prefix (for example --prefix "$HOME/.local", with its b
 avoids requiring root access. Project .gitmodules must reference accessible engine commits.
 
 
+## Blender addon
+
+Run inside the game project, with Blender closed:
+
+```bash
+vecxy blender update
+# Explicit installation, including portable Blender:
+vecxy blender update --blender "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
+```
+
+`update` also performs the first installation. It copies `tools/Blender/vecxy_usd` from the
+project's selected engine checkout into that Blender version's user addon directory and
+enables it, preserving the other user preferences. It never downloads another engine ref.
+Blender 5+ is required. `--project` / `-p` selects a project from another directory.
+Windows discovers the usual Blender Foundation installations; `VECXY_BLENDER` or `--blender`
+selects another executable. Reopen Blender after updating.
+
+In **N → Vecxy → Character**, **Preview in Engine** exports the selected collection and
+launches `vecxy run -- --character-preview Characters/Name.character.prototype` asynchronously.
+The host game must handle `--character-preview`; Delicate Wash includes the preview scene.
+Press **~** in the game for clips, pause, speed, time, test cases and locations.
+
 ## Build and run
 
 ```bash

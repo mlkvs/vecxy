@@ -17,6 +17,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
     {
         public EKeyboardKey ToggleKey { get; init; } = EKeyboardKey.GraveAccent;
         public string MenuTitle { get; init; } = "Debug";
+        public bool StandaloneWindow { get; init; }
     }
 
     public sealed class Definition(Options? options = null) : AModuleDefinition<ImGuiModule>
@@ -75,7 +76,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
     public void OnInitialize()
     {
         if (_initialized) return;
-        RegisterWindow("Configurations", _configPanel.Draw, visible: true);
+        if (!options.StandaloneWindow) RegisterWindow("Configurations", _configPanel.Draw, visible: true);
         renderer.Initialize();
         renderer.MakeCurrent();
         renderer.DisableIniPersistence();
@@ -98,7 +99,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
     {
         renderer.BeginFrame(_delta);
         if (!_visible) { renderer.Render(); return; }
-        if (Gui.BeginMainMenuBar())
+        if (!options.StandaloneWindow && Gui.BeginMainMenuBar())
         {
             try
             {
@@ -119,7 +120,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
         foreach (var entry in _windows.ToArray())
         {
             if (!entry.IsVisible) continue;
-            Gui.SetNextWindowSize(new System.Numerics.Vector2(540, 570), ImGuiCond.FirstUseEver);
+            Gui.SetNextWindowSize(new System.Numerics.Vector2(460, options.StandaloneWindow ? 370 : 570), ImGuiCond.FirstUseEver);
             Gui.SetNextWindowPos(new System.Numerics.Vector2(24, 48), ImGuiCond.FirstUseEver);
             var open = true;
             var draw = Gui.Begin(entry.Title, ref open);
@@ -133,7 +134,8 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
             }
             catch (Exception exception) { Logger.Error(exception, $"Debug window '{entry.Title}' failed."); }
             finally { _canvas.IsDrawing = false; Gui.End(); }
-            entry.IsVisible = open;
+            if (options.StandaloneWindow && !open) IsVisible = false;
+            else entry.IsVisible = open;
         }
         renderer.Render();
     }

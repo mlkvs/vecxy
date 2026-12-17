@@ -80,7 +80,8 @@ class VECXY_CharacterSettings(bpy.types.PropertyGroup):
     clips: CollectionProperty(type=VECXY_CharacterClip)
     clip_index: IntProperty()
     default_animation: StringProperty(name='Start Animation', description='Name in Game to play when the character spawns')
-    export_path: StringProperty(name='Export File', subtype='FILE_PATH', description='Saved destination for one-click re-export')
+    export_path: StringProperty(name='Export File', subtype='FILE_PATH', description='Saved destination for one-click re-export',
+                                options=({'PATH_SUPPORTS_BLEND_RELATIVE'} if bpy.app.version >= (5, 2, 0) else set()))
     material_animation: BoolProperty(name='Bake Material Animation', description='Bake driver-controlled UV Mapping nodes into character animations')
 
 
@@ -585,6 +586,8 @@ class VECXY_PT_character(bpy.types.Panel):
         row = layout.row(align=True)
         row.operator(VECXY_OT_check_character.bl_idname, icon='CHECKMARK')
         row.operator(VECXY_OT_export_character.bl_idname, icon='EXPORT')
+        from . import character_preview
+        character_preview.draw(layout)
 
 
 class VECXY_PT_character_animation(bpy.types.Panel):
@@ -630,9 +633,13 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Collection.vecxy_character = PointerProperty(type=VECXY_CharacterSettings)
     bpy.types.Scene.vecxy_character_collection = PointerProperty(type=bpy.types.Collection)
+    from . import character_preview
+    character_preview.register()
 
 
 def unregister():
+    from . import character_preview
+    character_preview.unregister()
     del bpy.types.Scene.vecxy_character_collection
     del bpy.types.Collection.vecxy_character
     for cls in reversed(CLASSES):
