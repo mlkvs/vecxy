@@ -13,6 +13,7 @@ public interface IImGui
 public interface IImGuiWindow : IDisposable
 {
     string Title { get; }
+    bool IsPinned { get; set; }
     bool IsVisible { get; set; }
 }
 

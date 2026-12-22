@@ -17,6 +17,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
     {
         public EKeyboardKey ToggleKey { get; init; } = EKeyboardKey.GraveAccent;
         public string MenuTitle { get; init; } = "Debug";
+        public string? FontPath { get; init; }
         public bool StandaloneWindow { get; init; }
     }
 
@@ -77,7 +78,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
     {
         if (_initialized) return;
         if (!options.StandaloneWindow) RegisterWindow("Configurations", _configPanel.Draw, visible: true);
-        renderer.Initialize();
+        renderer.Initialize(options.FontPath);
         renderer.MakeCurrent();
         renderer.DisableIniPersistence();
         window.KeyChanged += OnKey;
@@ -98,8 +99,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
     private void Draw()
     {
         renderer.BeginFrame(_delta);
-        if (!_visible) { renderer.Render(); return; }
-        if (!options.StandaloneWindow && Gui.BeginMainMenuBar())
+        if (_visible && !options.StandaloneWindow && Gui.BeginMainMenuBar())
         {
             try
             {
@@ -119,21 +119,41 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
         }
         foreach (var entry in _windows.ToArray())
         {
-            if (!entry.IsVisible) continue;
+            var passive = !_visible;
+            if (!entry.IsVisible || passive && !entry.IsPinned) continue;
             Gui.SetNextWindowSize(new System.Numerics.Vector2(460, options.StandaloneWindow ? 370 : 570), ImGuiCond.FirstUseEver);
             Gui.SetNextWindowPos(new System.Numerics.Vector2(24, 48), ImGuiCond.FirstUseEver);
             var open = true;
-            var draw = Gui.Begin(entry.Title, ref open);
+            var flags = passive ? ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoFocusOnAppearing |
+                ImGuiWindowFlags.NoBringToFrontOnFocus : ImGuiWindowFlags.None;
+            var draw = Gui.Begin(entry.Title, ref open, flags);
             try
             {
                 if (draw)
                 {
-                    _canvas.IsDrawing = true;
-                    entry.Draw(_canvas);
+                    if (passive)
+                    {
+                        // Disable previously focused widgets as well as pointer hit testing.
+                        Gui.PushStyleVar(ImGuiStyleVar.DisabledAlpha, 1f);
+                        Gui.BeginDisabled();
+                    }
+                    try
+                    {
+                        var pin = entry.IsPinned;
+                        if (Gui.Checkbox("Pin##window", ref pin)) entry.IsPinned = pin;
+                        Gui.Separator();
+                        _canvas.IsDrawing = true;
+                        entry.Draw(_canvas);
+                    }
+                    finally
+                    {
+                        if (passive) { Gui.EndDisabled(); Gui.PopStyleVar(); }
+                    }
                 }
             }
             catch (Exception exception) { Logger.Error(exception, $"Debug window '{entry.Title}' failed."); }
             finally { _canvas.IsDrawing = false; Gui.End(); }
+            if (!open) entry.IsPinned = false;
             if (options.StandaloneWindow && !open) IsVisible = false;
             else entry.IsVisible = open;
         }
@@ -161,6 +181,7 @@ public sealed class ImGuiModule(IWindow window, IRenderOverlayStage overlays,
     private sealed class WindowEntry(string title, Action<IImGuiCanvas> draw, bool visible, List<WindowEntry> owner) : IImGuiWindow
     {
         public string Title => title;
+        public bool IsPinned { get; set; }
         public Action<IImGuiCanvas> Draw => draw;
         public bool IsVisible { get; set; } = visible;
         public void Dispose() => owner.Remove(this);

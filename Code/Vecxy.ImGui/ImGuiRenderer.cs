@@ -29,7 +29,7 @@ public sealed class ImGuiRenderer(
     private bool _disposed;
     private bool _resetLayoutRequested;
 
-    public unsafe void Initialize()
+    public unsafe void Initialize(string? fontPath = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -57,7 +57,7 @@ public sealed class ImGuiRenderer(
             _gl,
             native,
             input,
-            onConfigureIO: ConfigureImGui);
+            onConfigureIO: () => ConfigureImGui(fontPath));
     }
 
     public void BeginFrame(float deltaTime)
@@ -116,9 +116,11 @@ public sealed class ImGuiRenderer(
         DearImGui.GetIO().NativePtr->IniFilename = null;
     }
 
-    private void ConfigureImGui()
+    private void ConfigureImGui(string? fontPath)
     {
         var io = DearImGui.GetIO();
+        if (File.Exists(fontPath))
+            io.Fonts.AddFontFromFileTTF(fontPath, 16, default, io.Fonts.GetGlyphRangesCyrillic());
         io.ConfigFlags |= ImGuiConfigFlags.DockingEnable;
         io.GetClipboardTextFn = Marshal.GetFunctionPointerForDelegate(
             _getClipboardText!);
