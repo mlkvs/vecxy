@@ -216,12 +216,22 @@
       "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
     },
     {
+      "id": "e12a1a90-d889-420e-8795-c460e6038b01",
+      "source": "Engine",
+      "path": "Shaders/LightingDepth.glsl",
+      "type": "Shader",
+      "name": "LightingDepth",
+      "hash": "abe31dfbe17d67c553918232cf2b2521db9ab305cd899bff32adafbccb598bf2",
+      "dependencies": [],
+      "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
+    },
+    {
       "id": "cce11b81-b62b-40c3-a67b-8ae88c169960",
       "source": "Engine",
       "path": "Shaders/Lit.glsl",
       "type": "Shader",
       "name": "Lit",
-      "hash": "a56a39cdab88cd515e6a005cf200cd3540fc65350c68c90851bab5ae9fbfcf23",
+      "hash": "7b0a801b36bd92cbb36c16462a06362e45f97ace32e8ee1b6413d0fd53a20b9c",
       "dependencies": [],
       "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
     },
@@ -256,12 +266,52 @@
       "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
     },
     {
+      "id": "a085a618-d3b2-4d3b-a577-c9e00ba160ea",
+      "source": "Engine",
+      "path": "Shaders/PostProcessing/PreserveWorld.glsl",
+      "type": "Shader",
+      "name": "PreserveWorld",
+      "hash": "8762aa05596f2c6eb0e871e97cb7ddf58bb02db0383e91da0ffb33e479295f75",
+      "dependencies": [],
+      "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
+    },
+    {
       "id": "f68b06b2-6171-4e9c-95d3-ef8f7e8d3ade",
       "source": "Engine",
       "path": "Shaders/PostProcessing/Retro.glsl",
       "type": "Shader",
       "name": "Retro",
       "hash": "c234b4c2fcb18779e58ac56bedd22aac325579911a9c68022bae87e0bd8846a0",
+      "dependencies": [],
+      "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
+    },
+    {
+      "id": "d217f42a-baaf-473e-9c62-a94876cfa0ed",
+      "source": "Engine",
+      "path": "Shaders/PostProcessing/Ssao.glsl",
+      "type": "Shader",
+      "name": "Ssao",
+      "hash": "f76d50caa48a0e264fbe4749191ce4cae95a6937c4fefbbe8a8312c67a7b8ccf",
+      "dependencies": [],
+      "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
+    },
+    {
+      "id": "b68a7ce0-9d37-4413-89cf-c434c8572aaf",
+      "source": "Engine",
+      "path": "Shaders/PostProcessing/SsaoBlur.glsl",
+      "type": "Shader",
+      "name": "SsaoBlur",
+      "hash": "eba2e5ff1218c2064c05502dd68a0c39ab1112f918a52ea1261c688ab7e33a57",
+      "dependencies": [],
+      "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
+    },
+    {
+      "id": "31bb1488-5f47-4f84-a349-4fddab370e4b",
+      "source": "Engine",
+      "path": "Shaders/PostProcessing/Tonemap.glsl",
+      "type": "Shader",
+      "name": "Tonemap",
+      "hash": "bcdca10340c45c9439794c33472294e892c670bd08af17d083cec41d0cc70639",
       "dependencies": [],
       "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
     },
@@ -281,7 +331,7 @@
       "path": "Shaders/Skybox.glsl",
       "type": "Shader",
       "name": "Skybox",
-      "hash": "626b4d9675248f583a9eb6ae5c5972800d81d6c937a81652ad77afca6cd970bd",
+      "hash": "2f1474d201faee41358333c95120f4c8e36c05e9d34c72ad67ae158c2191a61e",
       "dependencies": [],
       "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
     },
@@ -291,7 +341,7 @@
       "path": "Shaders/Sprite.glsl",
       "type": "Shader",
       "name": "Sprite",
-      "hash": "fbe0ca0aa69bcf01f583ed5c929e454a44790e36579234f415a80fd3c67dfc1c",
+      "hash": "a10a01505ab47404149c945e45dbefa160bf772a65bfb1bb3898b13fd51f54a7",
       "dependencies": [],
       "package": "79e6ac0f-5f3f-e20a-2227-c63732e7dd1e"
     },

@@ -109,12 +109,22 @@ public static partial class Assets
             {
                 [AssetReference("13baafcb-3599-4756-87aa-cff11e3fe409")]
                 public static ShaderHandle Copy => new(new Guid("13baafcb-3599-4756-87aa-cff11e3fe409"));
+                [AssetReference("a085a618-d3b2-4d3b-a577-c9e00ba160ea")]
+                public static ShaderHandle PreserveWorld => new(new Guid("a085a618-d3b2-4d3b-a577-c9e00ba160ea"));
                 [AssetReference("f68b06b2-6171-4e9c-95d3-ef8f7e8d3ade")]
                 public static ShaderHandle Retro => new(new Guid("f68b06b2-6171-4e9c-95d3-ef8f7e8d3ade"));
+                [AssetReference("d217f42a-baaf-473e-9c62-a94876cfa0ed")]
+                public static ShaderHandle Ssao => new(new Guid("d217f42a-baaf-473e-9c62-a94876cfa0ed"));
+                [AssetReference("b68a7ce0-9d37-4413-89cf-c434c8572aaf")]
+                public static ShaderHandle SsaoBlur => new(new Guid("b68a7ce0-9d37-4413-89cf-c434c8572aaf"));
+                [AssetReference("31bb1488-5f47-4f84-a349-4fddab370e4b")]
+                public static ShaderHandle Tonemap => new(new Guid("31bb1488-5f47-4f84-a349-4fddab370e4b"));
                 [AssetReference("fcbb9742-8d48-4f3a-b8f8-791d3855ff11")]
                 public static ShaderHandle Vignette => new(new Guid("fcbb9742-8d48-4f3a-b8f8-791d3855ff11"));
             }
 
+            [AssetReference("e12a1a90-d889-420e-8795-c460e6038b01")]
+            public static ShaderHandle LightingDepth => new(new Guid("e12a1a90-d889-420e-8795-c460e6038b01"));
             [AssetReference("cce11b81-b62b-40c3-a67b-8ae88c169960")]
             public static ShaderHandle Lit => new(new Guid("cce11b81-b62b-40c3-a67b-8ae88c169960"));
             [AssetReference("75926ce8-9327-42db-b87b-9db140ba6d7d")]
