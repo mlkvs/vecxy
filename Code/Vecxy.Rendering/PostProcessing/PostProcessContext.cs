@@ -6,5 +6,6 @@ public readonly record struct PostProcessContext
 (
     Vector2 Resolution,
     float Time,
-    Camera Camera
+    Camera Camera,
+    uint InputTextureId = 0
 );

@@ -1298,7 +1298,7 @@ public sealed partial class RenderingModule(
         var context = new PostProcessContext(
             resolution,
             _time,
-            camera);
+            camera, input.ColorTexture.Handle);
 
         shader.Set("uResolution", context.Resolution);
         shader.Set("uTime", context.Time);
@@ -1311,7 +1311,7 @@ public sealed partial class RenderingModule(
         _fullscreenQuad!.Draw();
         statistics.RecordDraw();
         device.GL.DepthMask(true);
-        if (effect is not null) PreserveWorldSurfaces(input, output);
+        if (effect?.PreserveWorldSurfaces == true) PreserveWorldSurfaces(input, output);
     }
 
     private APostProcessEffect[] GetActivePostProcessEffects(

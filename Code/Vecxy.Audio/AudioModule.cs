@@ -17,6 +17,8 @@ public interface IAudioPlayback : IDisposable
     void SetMix(float volume, float lowPassHz);
 }
 
+public enum AudioBus { Scene, Secondary, Unfiltered }
+
 public interface IAudioManager
 {
     void Preload(string assetPath, bool loop = false);
@@ -28,7 +30,9 @@ public interface IAudioManager
     /// <summary>Starts an independent spatial stream. Dispose its handle to stop it early.</summary>
     IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null);
     /// <summary>Independent non-spatial stream, owned by its handle rather than an asset path.</summary>
-    IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f, AudioRange? range = null);
+    IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f, AudioRange? range = null, AudioBus bus = AudioBus.Scene);
+    /// <summary>Desktop scene bus. A low-pass gain of one bypasses FMOD filtering.</summary>
+    void SetSceneMix(AudioBus bus, float volume, float lowPassGain = 1, float pitch = 1);
     void SetListener(Vector3 position, Vector3 forward, Vector3 up);
     void Stop(string assetPath, bool loop = false);
     void Stop(SoundHandle asset, bool loop = false);
@@ -196,6 +200,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
             Stream?.release();
         }
     }
+    private FMOD.ChannelGroup _sceneBus, _secondaryBus;
     private FMOD.System? _system;
     private nint _capturePathMemory;
     private bool _offlineCapture;
@@ -231,7 +236,16 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
                 flags |= FMOD.INITFLAGS.MIX_FROM_UPDATE | FMOD.INITFLAGS.STREAM_FROM_UPDATE;
             }
             Check(system.init(128, flags, _capturePathMemory));
-            _system = system;
+            try
+            {
+                Check(system.getMasterChannelGroup(out var master));
+                Check(system.createChannelGroup("Scene", out _sceneBus));
+                Check(master.addGroup(_sceneBus));
+                Check(system.createChannelGroup("Secondary", out _secondaryBus));
+                Check(master.addGroup(_secondaryBus));
+                _system = system;
+            }
+            catch { system.release(); throw; }
         }
         catch (Exception exception)
         {
@@ -242,6 +256,22 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         }
 #endif
         _initialized = true;
+    }
+
+    public void SetSceneMix(AudioBus bus, float volume, float lowPassGain = 1, float pitch = 1)
+    {
+#if !ANDROID
+        if (_system is null) return;
+        var group = bus switch
+        {
+            AudioBus.Scene => _sceneBus,
+            AudioBus.Secondary => _secondaryBus,
+            _ => throw new ArgumentOutOfRangeException(nameof(bus))
+        };
+        Check(group.setVolume(Math.Clamp(volume, 0, 1)));
+        Check(group.setLowPassGain(Math.Clamp(lowPassGain, 0, 1)));
+        Check(group.setPitch(Math.Clamp(pitch, .5f, 2)));
+#endif
     }
 
     public void OnUpdate(float deltaTime)
@@ -313,7 +343,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         if (_system is null)
             return;
         var sound = GetOrCreateSound(assetPath, loop);
-        Check(_system.Value.playSound(sound, new FMOD.ChannelGroup(), false, out var channel));
+        Check(_system.Value.playSound(sound, _sceneBus, false, out var channel));
         Check(channel.setVolume(Math.Clamp(volume, 0.0f, 1.0f)));
         _playbacks.Add(new Playback(ResolveAudioPath(assetPath), loop, channel));
 #endif
@@ -329,7 +359,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
     public IAudioPlayback? PlayStreamAt(SoundHandle asset, SpatialSound source, bool loop = false, AudioRange? range = null)
         => PlaySpatial(asset, source, loop, tracked: true, range);
 
-    public IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f, AudioRange? range = null)
+    public IAudioPlayback? PlayStream(SoundHandle asset, bool loop = false, float volume = 1f, AudioRange? range = null, AudioBus bus = AudioBus.Scene)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_initialized) throw new InvalidOperationException("AudioModule is not initialized.");
@@ -349,7 +379,13 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         var channel = default(FMOD.Channel);
         try
         {
-            Check(_system.Value.playSound(sound, new FMOD.ChannelGroup(), true, out channel));
+            var group = bus switch
+            {
+                AudioBus.Secondary => _secondaryBus,
+                AudioBus.Unfiltered => default,
+                _ => _sceneBus
+            };
+            Check(_system.Value.playSound(sound, group, true, out channel));
             Check(channel.setVolume(volume));
             if (range is { StartMilliseconds: > 0 } clip) Check(channel.setPosition(clip.StartMilliseconds, FMOD.TIMEUNIT.MS));
             Check(channel.setPaused(false));
@@ -411,7 +447,7 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
         var lowPass = default(FMOD.DSP);
         try
         {
-            Check(_system.Value.playSound(sound, new FMOD.ChannelGroup(), true, out channel));
+            Check(_system.Value.playSound(sound, _sceneBus, true, out channel));
             var position = ToFmodVector(source.Position);
             var velocity = default(FMOD.VECTOR);
             Check(channel.set3DAttributes(ref position, ref velocity));
@@ -557,6 +593,8 @@ public sealed class AudioModule(IAssetsManager assets) : IModule, IModule.IUpdat
 
         if (_system is not null)
         {
+            _secondaryBus.release();
+            _sceneBus.release();
             _system.Value.close();
             _system.Value.release();
             _system = null;
