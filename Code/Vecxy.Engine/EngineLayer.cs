@@ -70,8 +70,9 @@ public sealed class EngineLayer(
 
         _engineInputAsset = assets.Load<InputAsset>("Controls.input");
         _engineInput = input.Create(_engineInputAsset, "Engine");
-        _engineInput.GetAction("ToggleFullscreen").Started +=
-            _ => window.ToggleFullscreen();
+        var fullscreen = _engineInput.GetAction("ToggleFullscreen");
+        fullscreen.IgnoreInputCapture = true;
+        fullscreen.Started += _ => window.ToggleFullscreen();
         _engineInput.Enable();
     }
 

@@ -54,9 +54,8 @@ public sealed class InputMap : IDisposable
 
         IsEnabled = true;
 
-        var snapshot = _input.ActionSnapshot;
         foreach (var action in _actions)
-            action.Sync(snapshot, this);
+            action.Sync(_input.SnapshotFor(action), this);
     }
 
     public void Disable()
@@ -104,7 +103,7 @@ public sealed class InputMap : IDisposable
             $"Input action '{Name}.{actionName}' is not '{typeof(TValue).Name}'.");
     }
 
-    internal void Update(InputSnapshot snapshot)
+    internal void Update()
     {
         if (!IsEnabled || _disposed)
             return;
@@ -112,7 +111,7 @@ public sealed class InputMap : IDisposable
         EnsureFresh();
 
         foreach (var action in _actions)
-            action.Update(snapshot, this);
+            action.Update(_input.SnapshotFor(action), this);
     }
 
     private void ThrowIfDisposed()
@@ -146,9 +145,8 @@ public sealed class InputMap : IDisposable
 
         if (IsEnabled)
         {
-            var snapshot = _input.ActionSnapshot;
             foreach (var action in _actions)
-                action.Sync(snapshot, this);
+                action.Sync(_input.SnapshotFor(action), this);
         }
     }
 

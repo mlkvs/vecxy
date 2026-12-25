@@ -172,6 +172,13 @@ public sealed class Window : IWindow, IClipboard, ITextInputSource
         // Android owns the native surface and always presents it fullscreen.
         _isFullscreen = true;
 #else
+        if (OperatingSystem.IsLinux() && _instance.Native?.X11 is { } x11 &&
+            X11Fullscreen.TrySet(x11.Item1, (nuint)x11.Item2, !_isFullscreen))
+        {
+            _isFullscreen = !_isFullscreen;
+            return; // The window manager delivers the actual size via Resize.
+        }
+
         if (_isFullscreen)
         {
             _instance.WindowState = WindowState.Normal;

@@ -18,6 +18,8 @@ public class InputAction
 
     public string Name { get; }
 
+    public bool IgnoreInputCapture { get; set; }
+
     public bool IsPressed => IsPressedState;
 
     public event Action<InputActionContext>? Started;

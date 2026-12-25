@@ -51,7 +51,8 @@ public sealed class InputModule :
     private int? _primaryTouchId;
     private EPointerKind _lastPointerKind;
 
-    internal InputSnapshot ActionSnapshot => _actionSnapshot;
+    internal InputSnapshot SnapshotFor(InputAction action) =>
+        action.IgnoreInputCapture ? _snapshot : _actionSnapshot;
 
     public Vector2 MousePosition => _snapshot.MousePosition;
 
@@ -129,7 +130,7 @@ public sealed class InputModule :
             _captureState.SuppressMouseButtons, _captureState.SuppressedKey);
 
         foreach (var map in _maps.ToArray())
-            map.Update(_actionSnapshot);
+            map.Update();
     }
 
     public void OnShutdown()
