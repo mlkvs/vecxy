@@ -11,21 +11,23 @@ public sealed partial class RenderingModule
     private sealed class PointShadowTextures
     {
         public readonly uint[] Textures = new uint[4];
-        public readonly ulong[] FaceVersions = new ulong[24];
+        public readonly ulong[] FaceVersions = new ulong[6 * MaxPointLights];
         public uint Framebuffer, ArrayTexture;
         private bool _filtered;
 
-        public unsafe void Create(GraphicsDevice device, int resolution)
+        public unsafe void Create(GraphicsDevice device, int resolution, int layers)
         {
             var gl = device.GL;
             Framebuffer = gl.GenFramebuffer();
             gl.ActiveTexture(TextureUnit.Texture9);
             if (device.CubeMapArrays)
             {
+                // Point lights use six consecutive layers each. Size this with the depth cache.
+                uint faces = (uint)Math.Clamp(layers / 6, 1, MaxPointLights) * 6;
                 ArrayTexture = gl.GenTexture();
                 gl.BindTexture(TextureTarget.TextureCubeMapArray, ArrayTexture);
                 gl.TexImage3D(TextureTarget.TextureCubeMapArray, 0, InternalFormat.DepthComponent24,
-                    (uint)resolution, (uint)resolution, 24, 0, PixelFormat.DepthComponent, PixelType.UnsignedInt, null);
+                    (uint)resolution, (uint)resolution, faces, 0, PixelFormat.DepthComponent, PixelType.UnsignedInt, null);
                 Configure(gl, TextureTarget.TextureCubeMapArray);
             }
             else
@@ -104,6 +106,8 @@ public sealed partial class RenderingModule
         if (map.Type != 1) return;
         var slot = _pointShadowSlots[map.Light];
         var points = _shadowCache!.Points!;
+        // Without cube arrays only four samplers fit. Other lights use the original depth layers.
+        if (points.ArrayTexture == 0 && slot >= points.Textures.Length) return;
         var version = _shadowCache.Layers[layerIndex].DepthRevision;
         var faceIndex = slot * 6 + map.Face;
         if (points.FaceVersions[faceIndex] == version) return;
@@ -133,7 +137,7 @@ public sealed partial class RenderingModule
             gl.BindTexture(TextureTarget.TextureCubeMapArray, points.ArrayTexture);
             return;
         }
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < points.Textures.Length; i++)
         {
             gl.ActiveTexture((TextureUnit)((uint)TextureUnit.Texture9 + i));
             gl.BindSampler((uint)(9 + i), 0);

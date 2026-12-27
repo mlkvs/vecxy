@@ -88,19 +88,14 @@ public sealed class Material : IDisposable
         {
             ThrowIfDisposed();
 
-            var yielded = new HashSet<string>(StringComparer.Ordinal);
-
-            foreach (var pair in BaseParameters)
-            {
-                yielded.Add(pair.Key);
-                yield return KeyValuePair.Create(pair.Key, GetParameter(pair.Key));
-            }
+            var defaults = BaseParameters;
+            foreach (var pair in defaults)
+                yield return _overrides.TryGetValue(pair.Key, out var value)
+                    ? KeyValuePair.Create(pair.Key, value) : pair;
 
             foreach (var pair in _overrides)
-            {
-                if (yielded.Add(pair.Key))
+                if (!defaults.ContainsKey(pair.Key))
                     yield return pair;
-            }
         }
     }
 

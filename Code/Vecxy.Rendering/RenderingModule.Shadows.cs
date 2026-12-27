@@ -131,7 +131,7 @@ public sealed partial class RenderingModule
         if (_nativePointShadows)
         {
             _shadowCache.Points = new PointShadowTextures();
-            _shadowCache.Points.Create(device, resolution);
+            _shadowCache.Points.Create(device, resolution, layers);
         }
     }
 
@@ -157,7 +157,12 @@ public sealed partial class RenderingModule
         for (var i = 0; i < _shadowMaps.Count; i++)
         {
             var map = _shadowMaps[i];
-            shader.Set($"uShadowMatrices[{i}]", map.Matrix);
+            // Point faces project analytically. Keep matrix indices independent of depth layers.
+            if (map.Type != 1)
+            {
+                int index = map.Type == 0 ? map.Light : MaxDirectionalLights + map.Light;
+                shader.Set($"uShadowMatrices[{index}]", map.Matrix);
+            }
             if (map.Face == 0)
             {
                 var prefix = map.Type == 0 ? "uDirectionalShadowMap" : map.Type == 1 ? "uPointShadowMap" : "uSpotShadowMap";

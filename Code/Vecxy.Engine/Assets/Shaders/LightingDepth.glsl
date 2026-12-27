@@ -6,7 +6,10 @@ layout(location = 2) in vec2 aTexCoord;
 layout(location = 3) in vec4 aJoints;
 layout(location = 4) in vec4 aWeights;
 
+uniform mat4 uModel;
 uniform mat4 uTransform;
+uniform vec4 uDisplacementSphere;
+uniform float uVerticalOffset;
 uniform int uSkinningEnabled;
 uniform mat4 uBones[64];
 
@@ -23,7 +26,17 @@ void main()
             uBones[int(aJoints.z)] * aWeights.z +
             uBones[int(aJoints.w)] * aWeights.w;
     }
-    gl_Position = uTransform * (skin * vec4(aPosition, 1.0));
+    vec4 localPosition = skin * vec4(aPosition, 1.0);
+    vec3 worldPosition = (uModel * localPosition).xyz;
+    if (uVerticalOffset != 0.0)
+    {
+        vec3 delta = worldPosition - uDisplacementSphere.xyz;
+        float invR2 = 1.0 / (uDisplacementSphere.w * uDisplacementSphere.w);
+        float weight = max(0.0, 1.0 - dot(delta, delta) * invR2);
+        float offset = uVerticalOffset * weight * weight;
+        localPosition.xyz += inverse(mat3(uModel)) * vec3(0.0, offset, 0.0);
+    }
+    gl_Position = uTransform * localPosition;
     vTexCoord = aTexCoord;
 }
 

@@ -23,7 +23,8 @@ public sealed partial class RenderingModule
         public DepthAlpha Alpha;
         public Matrix4x4[] Bones = [];
         public ulong Revision;
-        public bool Skinned => Renderer is SkinnedMeshRenderer;
+        public RadialDisplacement Displacement;
+        public bool Animated => Renderer is SkinnedMeshRenderer || Displacement.Offset != 0;
     }
 
     private void PrepareDepthCasters(SceneInstance scene)
@@ -44,6 +45,7 @@ public sealed partial class RenderingModule
             var model = renderer.Transform.WorldMatrix;
             var alpha = ResolveDepthAlpha(renderer.Material);
             var changed = caster.Revision == 0 || caster.Model != model ||
+                caster.Displacement != renderer.Displacement ||
                 !ReferenceEquals(caster.Mesh, renderer.Mesh) || caster.Alpha != alpha;
             if (renderer is SkinnedMeshRenderer skinned && !skinned.BoneMatrixSpan.SequenceEqual(caster.Bones))
             {
@@ -55,10 +57,11 @@ public sealed partial class RenderingModule
             if (changed)
             {
                 caster.Model = model; caster.Mesh = renderer.Mesh; caster.Alpha = alpha;
+                caster.Displacement = renderer.Displacement;
                 caster.Revision = ++_depthRevision;
             }
             _depthCasters.Add(caster);
-            (caster.Skinned ? _animatedDepthCasters : _staticDepthCasters).Add(caster);
+            (caster.Animated ? _animatedDepthCasters : _staticDepthCasters).Add(caster);
         }
         if (!SameCasters(_staticSceneCasters, _staticDepthCasters))
         {

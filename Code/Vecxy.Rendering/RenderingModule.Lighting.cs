@@ -10,6 +10,16 @@ public sealed partial class RenderingModule
     private object _lightingContext = new();
     private AssetRef<ShaderAsset>? _depthSource, _ssaoSource, _blurSource, _hdrSource;
     private SceneRenderTarget? _lightingDepth, _aoRaw, _aoBlur, _aoFinal;
+    // A stationary camera can reuse both passes while depth inputs stay identical.
+    private readonly record struct DepthKey(Matrix4x4 ViewProjection, Matrix4x4 Projection,
+        int Width, int Height, bool Wireframe, int DepthVersion, int AoVersion, int BlurVersion,
+        float Radius, float Bias, float Strength, int Samples, float Distance, float Sharpness);
+    private sealed class DepthHistory
+    {
+        public DepthKey Key;
+        public readonly List<ulong> Revisions = [];
+    }
+    private DepthHistory? _depthHistory;
     private bool _aoReady, _linearRendering, _drawingViewModel, _depthCullReady;
 
     private static readonly string[] SsaoKernelNames = Enumerable.Range(0, 64).Select(i => $"uKernel[{i}]").ToArray();
@@ -49,6 +59,28 @@ public sealed partial class RenderingModule
         _depthSource ??= assets.Load<ShaderAsset>("Shaders/LightingDepth.glsl");
         _lightingDepth ??= new SceneRenderTarget(device, sampleDepth: true);
         _lightingDepth.EnsureSize(target.Width, target.Height);
+        _depthCullReady = _depthCasters.All(caster => caster.Renderer.UsesStandardGeometry);
+        var ao = quality.Ssao;
+        bool useAo = ao.Enabled && ao.Strength > 0;
+        if (useAo)
+        {
+            _ssaoSource ??= assets.Load<ShaderAsset>("Shaders/PostProcessing/Ssao.glsl");
+            _blurSource ??= assets.Load<ShaderAsset>("Shaders/PostProcessing/SsaoBlur.glsl");
+        }
+        var projection = camera.GetProjectionMatrix(target.Width / (float)target.Height);
+        var key = new DepthKey(viewProjection, projection, target.Width, target.Height, Wireframe, _depthSource.Version,
+            useAo ? _ssaoSource!.Version : -1, useAo ? _blurSource!.Version : -1,
+            ao.Radius, ao.Bias, ao.Strength, ao.Samples, ao.MaxDistance, ao.BlurSharpness);
+        _depthHistory ??= new DepthHistory();
+        if (_depthHistory.Key == key && SameCasters(_depthHistory.Revisions, _depthCasters))
+        {
+            _aoReady = useAo;
+            _profiler?.End(statistics.DrawCalls);
+            target.Bind(device);
+            device.GL.Enable(EnableCap.DepthTest);
+            device.GL.DepthMask(true);
+            return;
+        }
         _lightingDepth.Bind(device);
         var gl = device.GL;
         gl.Enable(EnableCap.DepthTest);
@@ -59,22 +91,18 @@ public sealed partial class RenderingModule
         try { DrawLightingDepth(viewProjection, shaders.Get(_depthSource)); }
         finally { gl.ColorMask(true, true, true, true); }
 
-        _depthCullReady = _depthCasters.All(caster => caster.Renderer.Material.ShaderSource.Metadata.Path == "Shaders/Lit.glsl");
-        if (quality.Ssao.Enabled && quality.Ssao.Strength > 0)
+        if (useAo)
         {
-            _ssaoSource ??= assets.Load<ShaderAsset>("Shaders/PostProcessing/Ssao.glsl");
-            _blurSource ??= assets.Load<ShaderAsset>("Shaders/PostProcessing/SsaoBlur.glsl");
             _aoRaw ??= new SceneRenderTarget(device, singleChannel: true, depthBuffer: false);
             _aoBlur ??= new SceneRenderTarget(device, singleChannel: true, depthBuffer: false);
             _aoFinal ??= new SceneRenderTarget(device, singleChannel: true, depthBuffer: false);
             _aoRaw.EnsureSize(target.Width, target.Height);
             _aoBlur.EnsureSize(target.Width, target.Height);
             _aoFinal.EnsureSize(target.Width, target.Height);
-            var shader = shaders.Get(_ssaoSource);
+            var shader = shaders.Get(_ssaoSource!);
             BeginLightingPass(shader, _aoRaw);
             _lightingDepth.BindDepthTexture(1);
             shader.Set("uDepth", 1);
-            var projection = camera.GetProjectionMatrix(target.Width / (float)target.Height);
             Matrix4x4.Invert(projection, out var inverseProjection);
             shader.Set("uProjection", projection);
             shader.Set("uInverseProjection", inverseProjection);
@@ -86,11 +114,13 @@ public sealed partial class RenderingModule
             for (var i = 0; i < kernel.Length; i++) shader.Set(SsaoKernelNames[i], kernel[i]);
             shader.Set("uMaxDistance", quality.Ssao.MaxDistance);
             DrawLightingQuad(shader);
-            shader = shaders.Get(_blurSource);
+            shader = shaders.Get(_blurSource!);
             BlurAo(shader, _aoRaw, _aoBlur, Vector2.UnitX, camera);
             BlurAo(shader, _aoBlur, _aoFinal, Vector2.UnitY, camera);
             _aoReady = true;
         }
+        _depthHistory.Key = key;
+        RememberCasters(_depthHistory.Revisions, _depthCasters);
         _profiler?.End(statistics.DrawCalls);
         target.Bind(device);
         device.GL.Enable(EnableCap.DepthTest);
@@ -181,7 +211,7 @@ public sealed partial class RenderingModule
         }
     }
 
-    private static bool IntersectsLightFrustum(MeshRenderer renderer, Matrix4x4 model, Matrix4x4 viewProjection)
+    internal static bool IntersectsLightFrustum(MeshRenderer renderer, Matrix4x4 model, Matrix4x4 viewProjection)
     {
         // Animated vertices can move outside the bind-pose bounds.
         if (renderer is SkinnedMeshRenderer) return true;

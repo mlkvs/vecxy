@@ -3,6 +3,9 @@ using Vecxy.Scene;
 
 namespace Vecxy.Rendering;
 
+/// <summary>Vertical offset in metres, fading to zero at Radius around a world-space point.</summary>
+public readonly record struct RadialDisplacement(Vector3 Center, float Radius, float Offset);
+
 public class MeshRenderer : AComponent, ILocalBoundsProvider
 {
     private Mesh? _mesh;
@@ -10,7 +13,15 @@ public class MeshRenderer : AComponent, ILocalBoundsProvider
 
     public ERenderPhase Phase { get; set; } =
         ERenderPhase.Opaque;
+    /// <summary>Opt in for custom shaders whose vertices and cutouts match LightingDepth.</summary>
+    public bool MatchesDepthPass { get; set; }
+    internal bool UsesStandardGeometry => MatchesDepthPass || Material.ShaderSource.Metadata.Path == "Shaders/Lit.glsl";
+    public bool IntersectsFrustum(Matrix4x4 viewProjection) =>
+        RenderingModule.IntersectsLightFrustum(this, Transform.WorldMatrix, viewProjection);
+
     public bool ReceiveDecals { get; set; } = true;
+
+    public RadialDisplacement Displacement { get; set; }
 
     public bool IsConfigured =>
         _mesh is not null &&

@@ -1118,7 +1118,7 @@ public sealed partial class RenderingModule(
         var viewProjection =
             camera.ViewMatrix *
             camera.GetProjectionMatrix(aspectRatio);
-        var lighting = CollectLighting(scene);
+        var lighting = CollectLighting(scene, camera.Transform.WorldPosition);
 
         PrepareLightingBuffers(scene, camera, viewProjection, lighting, _sceneTarget);
         DrawSprites(scene, viewProjection);
@@ -1380,6 +1380,11 @@ public sealed partial class RenderingModule(
         {
             shader.Set("uSkinningEnabled", 0);
         }
+        var displacement = renderer.Displacement;
+        var active = displacement.Radius > 0 && displacement.Offset != 0;
+        shader.Set("uVerticalOffset", active ? displacement.Offset : 0f);
+        if (active)
+            shader.Set("uDisplacementSphere", new Vector4(displacement.Center, displacement.Radius));
         shader.Set("uModel", model);
         shader.Set("uTransform", model * viewProjection);
         renderer.Mesh.Draw();
@@ -1507,7 +1512,7 @@ public sealed partial class RenderingModule(
         SceneLighting lighting,
         SceneRenderTarget target)
     {
-        CollectMeshRenderers(scene, camera);
+        // PrepareLightingBuffers already collected this camera’s meshes.
         if (_meshRenderers.Count == 0)
             return;
 
@@ -1550,8 +1555,7 @@ public sealed partial class RenderingModule(
     private static bool VisibleForCamera(MeshRenderer renderer, Matrix4x4 viewProjection)
     {
         // Custom vertex shaders may displace geometry outside the mesh bounds.
-        if (renderer.Material.ShaderSource.Metadata.Path != "Shaders/Lit.glsl") return true;
-        return IntersectsLightFrustum(renderer, renderer.Transform.WorldMatrix, viewProjection);
+        return !renderer.UsesStandardGeometry || renderer.IntersectsFrustum(viewProjection);
     }
 
     private void DrawOpaqueMeshes(List<MeshRenderer> renderers, Camera camera, Matrix4x4 viewProjection, SceneLighting lighting)
@@ -1707,7 +1711,7 @@ public sealed partial class RenderingModule(
     }
 
     private static SceneLighting CollectLighting(
-        Vecxy.Scene.SceneInstance sceneInstance)
+        Vecxy.Scene.SceneInstance sceneInstance, Vector3 eye)
     {
         var pointLights = new List<PointLightData>(MaxPointLights);
         var spotLights = new List<SpotLightData>(MaxSpotLights);
@@ -1729,8 +1733,7 @@ public sealed partial class RenderingModule(
             if (!sceneObject.IsActive)
                 continue;
 
-            if (pointLights.Count < MaxPointLights &&
-                sceneObject.GetComponent<PointLight>() is
+            if (sceneObject.GetComponent<PointLight>() is
                 { IsActive: true } pointLight)
             {
                 pointLights.Add(
@@ -1769,6 +1772,12 @@ public sealed partial class RenderingModule(
             }
         }
 
+        // Preserve the usual ordering unless the scene exceeds the shader budget.
+        if (pointLights.Count > MaxPointLights)
+        {
+            pointLights = pointLights.OrderBy(light => Vector3.DistanceSquared(eye, light.Position))
+                .Take(MaxPointLights).ToList();
+        }
         return new SceneLighting(
             global,
             directionalLights.ToArray(),

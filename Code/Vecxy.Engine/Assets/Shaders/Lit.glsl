@@ -11,6 +11,8 @@ layout(location = 5) in vec2 aFaceCoordinate;
 
 uniform mat4 uModel;
 uniform mat4 uTransform;
+uniform vec4 uDisplacementSphere;
+uniform float uVerticalOffset;
 uniform int uSkinningEnabled;
 uniform mat4 uBones[64];
 
@@ -38,6 +40,17 @@ void main()
 
     vNormal = normalMatrix * localNormal;
     vWorldPosition = (uModel * localPosition).xyz;
+    if (uVerticalOffset != 0.0)
+    {
+        vec3 delta = vWorldPosition - uDisplacementSphere.xyz;
+        float invR2 = 1.0 / (uDisplacementSphere.w * uDisplacementSphere.w);
+        float weight = max(0.0, 1.0 - dot(delta, delta) * invR2);
+        float offset = uVerticalOffset * weight * weight;
+        localPosition.xyz += inverse(mat3(uModel)) * vec3(0.0, offset, 0.0);
+        vWorldPosition.y += offset;
+        vec3 slope = -4.0 * uVerticalOffset * weight * invR2 * delta;
+        vNormal -= slope * (vNormal.y / max(0.001, 1.0 + slope.y));
+    }
     vTexCoord = aTexCoord;
     vFaceCoordinate = aFaceCoordinate;
 
@@ -133,7 +146,7 @@ uniform int uDepthCullEnabled;
 uniform vec2 uRenderSize;
 uniform sampler2DArray uShadowTexture;
 uniform int uShadowCount;
-uniform mat4 uShadowMatrices[24];
+uniform mat4 uShadowMatrices[12]; // 4 directional and 8 spot lights
 uniform int uDirectionalShadowMap[4];
 uniform int uPointShadowMap[8];
 uniform vec2 uPointShadowDepth[8];
@@ -253,19 +266,35 @@ float lightVisibility(int type, int light, vec3 normal, vec3 lightDirection)
     if (cameraDistance >= uShadowDistance) return 1.0;
     if (uShadowCount == 0) return 1.0;
 #ifdef VECXY_NATIVE_POINT_SHADOWS
-    if (type == 1) return nativePointVisibility(light, normal, lightDirection, cameraDistance);
+    if (type == 1)
+    {
+#ifndef VECXY_POINT_CUBE_ARRAY
+        if (uPointShadowSlots[light] < 4)
+#endif
+            return nativePointVisibility(light, normal, lightDirection, cameraDistance);
+    }
 #endif
     int map = type == 0 ? uDirectionalShadowMap[light] : (type == 1 ? uPointShadowMap[light] : uSpotShadowMap[light]);
     if (map < 0) return 1.0;
     int firstMap = map;
-    if (type == 1) map += cubeFace(vWorldPosition - uPointLights[light].position);
     float slope = 1.0 - max(dot(normal, lightDirection), 0.0);
     vec3 receiver = vWorldPosition + normal * (uShadowNormalBias * slope);
-    vec4 clip = uShadowMatrices[map] * vec4(receiver, 1.0);
-    if (clip.w <= 0.0) return 1.0;
-    vec3 p = clip.xyz / clip.w * 0.5 + 0.5;
+    vec3 p;
+    if (type == 1)
+    {
+        vec3 delta = receiver - uPointLights[light].position;
+        if (dot(delta, delta) < 1e-10) return 1.0;
+        int face;
+        p = pointShadowProjection(delta, inversesqrt(dot(delta, delta)), uPointShadowDepth[light], face);
+    }
+    else
+    {
+        vec4 clip = uShadowMatrices[type == 0 ? light : 4 + light] * vec4(receiver, 1.0);
+        if (clip.w <= 0.0) return 1.0;
+        p = clip.xyz / clip.w * 0.5 + 0.5;
+        if (any(lessThanEqual(p.xy, vec2(0))) || any(greaterThanEqual(p.xy, vec2(1)))) return 1.0;
+    }
     if (p.z <= 0.0 || p.z >= 1.0) return 1.0;
-    if (type != 1 && (any(lessThanEqual(p.xy, vec2(0))) || any(greaterThanEqual(p.xy, vec2(1))))) return 1.0;
     float bias = uShadowBias * (1.0 + 2.0 * slope);
     vec2 texel = 1.0 / vec2(textureSize(uShadowTexture, 0).xy);
     float visibility = 0.0;

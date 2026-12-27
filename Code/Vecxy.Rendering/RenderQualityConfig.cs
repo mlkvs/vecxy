@@ -65,7 +65,7 @@ public sealed class ShadowSettings
     {
         if (Resolution is < 128 or > 2048 || (Resolution & (Resolution - 1)) != 0)
             throw new InvalidDataException("Shadow resolution must be a power of two from 128 to 2048.");
-        RenderQualityConfig.Check(MaxLights, 1, 4, nameof(MaxLights));
+        RenderQualityConfig.Check(MaxLights, 1, 20, nameof(MaxLights));
         RenderQualityConfig.Check(Distance, 2, 200, nameof(Distance));
         RenderQualityConfig.Check(Softness, 0, 6, nameof(Softness));
         RenderQualityConfig.Check(Bias, 0, .05f, nameof(Bias));

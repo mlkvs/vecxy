@@ -138,6 +138,13 @@ public sealed class Transform : AComponent
         }
         set
         {
+            // A root transform is already in world space. Decomposing it on
+            // every camera update can accumulate rounding error in the scale.
+            if (SceneObject?.Parent is null)
+            {
+                Position = value;
+                return;
+            }
             var world = WorldMatrix;
             world.M41 = value.X;
             world.M42 = value.Y;
@@ -155,6 +162,11 @@ public sealed class Transform : AComponent
         }
         set
         {
+            if (SceneObject?.Parent is null)
+            {
+                Rotation = value;
+                return;
+            }
             DecomposeWorld(out var scale, out _, out var position);
             WorldMatrix =
                 Matrix4x4.CreateScale(scale) *

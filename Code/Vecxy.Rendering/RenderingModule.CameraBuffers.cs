@@ -9,13 +9,14 @@ public sealed partial class RenderingModule
         SceneRenderTarget? Scene, SceneRenderTarget? PostA, SceneRenderTarget? PostB,
         SceneRenderTarget? WorldPostMask, bool WorldPostMaskActive,
         SceneRenderTarget? Depth, SceneRenderTarget? AoRaw, SceneRenderTarget? AoBlur, SceneRenderTarget? AoFinal,
-        uint ShadowFramebuffer, uint ShadowTexture, int ShadowResolution, int ShadowLayers, ShadowCache? ShadowCache);
+        DepthHistory? History, uint ShadowFramebuffer, uint ShadowTexture, int ShadowResolution, int ShadowLayers, ShadowCache? ShadowCache);
 
     private CameraBuffers CaptureCameraBuffers() => new(_sceneTarget, _postProcessTargetA, _postProcessTargetB,
-        _worldPostMask, _worldPostMaskActive, _lightingDepth, _aoRaw, _aoBlur, _aoFinal, _shadowFramebuffer, _shadowTexture, _shadowResolution, _shadowLayers, _shadowCache);
+        _worldPostMask, _worldPostMaskActive, _lightingDepth, _aoRaw, _aoBlur, _aoFinal, _depthHistory, _shadowFramebuffer, _shadowTexture, _shadowResolution, _shadowLayers, _shadowCache);
 
     private void RestoreCameraBuffers(CameraBuffers buffers)
     {
+        _depthHistory = buffers.History;
         _shadowCache = buffers.ShadowCache;
         (_worldPostMask, _worldPostMaskActive) = (buffers.WorldPostMask, buffers.WorldPostMaskActive);
         (_sceneTarget, _postProcessTargetA, _postProcessTargetB) = (buffers.Scene, buffers.PostA, buffers.PostB);
